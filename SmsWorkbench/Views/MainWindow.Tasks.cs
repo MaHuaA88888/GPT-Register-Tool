@@ -145,7 +145,11 @@ namespace SmsWorkbench.Views
                         taskName,
                         args,
                         timeoutMs ?? BackendBatchCoordinator.BackendTaskTimeoutMs,
-                        BackendBatchCoordinator.CreateTaskEnvironment(commandId, taskName)),
+                        BackendBatchCoordinator.CreateTaskEnvironment(commandId, taskName)) with
+                    {
+                        EmailOtpInput = args.Contains("--single-sms-email-otp-stdin")
+                            ? PromptSingleSmsEmailOtpAsync : null,
+                    },
                     progress,
                     ct);
 

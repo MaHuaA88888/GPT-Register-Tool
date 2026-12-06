@@ -102,7 +102,7 @@ def refresh_gmail_access_token(mailbox, cfg, proxy=None, scope_override=None):
     # curl_cffi's ``ProxySpec`` is a ``TypedDict``; a plain mapping is accepted
     # at runtime. The ignore keeps this independent of how a given checker
     # models curl_cffi's stub package.
-    proxies: Any = {"http": proxy, "https": proxy} if proxy else None
+    proxies: Any = ports.mailbox_http_proxies(proxy)
     response = curl_requests.post(  # type: ignore[arg-type]
         token_url, data=data, proxies=proxies, impersonate="chrome124", timeout=30
     )
@@ -292,7 +292,7 @@ def _xoauth2_string(email_address, access_token):
 
 
 def _imap_ssl_client(host, port=DEFAULT_IMAP_PORT, proxy=None, timeout=30):
-    proxy = str(proxy or "").strip()
+    proxy = str(proxy or "").strip() if ports.mailbox_proxy_enabled() else ""
     if not proxy:
         return imaplib.IMAP4_SSL(host, int(port or DEFAULT_IMAP_PORT), timeout=timeout)
     return _ProxiedIMAP4_SSL(host, int(port or DEFAULT_IMAP_PORT), proxy=proxy, timeout=timeout)

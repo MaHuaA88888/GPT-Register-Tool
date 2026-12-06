@@ -91,11 +91,12 @@ public sealed class DesktopReadProtocolTests
     /// </param>
     // $$$ (three) because the script body contains `}}`; with fewer the
     // compiler would read that as the end of an interpolation hole.
-    private static string BuildScript(int reportedVersion, bool answerRealOps) => $$$"""
+    private static string BuildScript(int reportedVersion, bool answerRealOps, string? operationPayload = null) => $$$"""
         import sys, json
 
         ANSWER = {{{ (answerRealOps ? "True" : "False") }}}
         VERSION = {{{reportedVersion}}}
+        PAYLOAD = json.loads({{{JsonSerializer.Serialize(operationPayload ?? "null")}}})
 
         for line in sys.stdin:
             line = line.strip()
@@ -114,7 +115,7 @@ public sealed class DesktopReadProtocolTests
             elif not ANSWER:
                 continue  # wedge on purpose
             else:
-                out = {"id": req.get("id"), "ok": True, "payload": {"op": op}}
+                out = {"id": req.get("id"), "ok": True, "payload": PAYLOAD or {"op": op}}
             sys.stdout.write(json.dumps(out) + "\n")
             sys.stdout.flush()
         """;
@@ -238,6 +239,59 @@ public sealed class DesktopReadProtocolTests
         finally
         {
             client.Dispose();
+            TryDelete(root);
+        }
+    }
+
+    [Theory]
+    [InlineData("account_not_found", true)]
+    [InlineData("mailbox_credentials_missing", true)]
+    [InlineData("account_not_found", false)]
+    [InlineData("mailbox_credentials_missing", false)]
+    public async Task MailboxOperationFailurePreservesBackendError(string error, bool resident)
+    {
+        Assert.True(PythonAvailable(), "Python is required to exercise the resident transport");
+        string failure = JsonSerializer.Serialize(new { ok = false, error });
+        var (client, _, root, backend) = Build(
+            BuildScript(DesktopReadProtocol.Version + (resident ? 0 : 99), true, failure), failure);
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => client.ReadMailboxLineAsync("test-account", "reader@example.test", cts.Token));
+
+            Assert.Equal(error, exception.Message);
+            Assert.Equal(resident ? 0 : 1, backend.Invocations.Count);
+        }
+        finally
+        {
+            client.Dispose();
+            TryDelete(root);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SuccessfulMailboxExportReadsAndDeletesTemporaryFile(bool resident)
+    {
+        Assert.True(PythonAvailable(), "Python is required to exercise the resident transport");
+        string path = Path.Combine(Path.GetTempPath(), "smsworkbench_mailbox_" + Guid.NewGuid().ToString("N") + ".txt");
+        const string line = "smailr://reader@example.test---synthetic-mailbox-id";
+        await File.WriteAllTextAsync(path, line);
+        string payload = JsonSerializer.Serialize(new { ok = true, path });
+        var (client, _, root, _) = Build(
+            BuildScript(DesktopReadProtocol.Version + (resident ? 0 : 99), true, payload), payload);
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            Assert.Equal(line, await client.ReadMailboxLineAsync("test-account", cancellationToken: cts.Token));
+            Assert.False(File.Exists(path));
+        }
+        finally
+        {
+            client.Dispose();
+            File.Delete(path);
             TryDelete(root);
         }
     }

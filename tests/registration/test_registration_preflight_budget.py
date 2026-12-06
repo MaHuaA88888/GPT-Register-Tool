@@ -23,6 +23,14 @@ import pytest
 from sms_tool import cli
 
 
+@pytest.fixture(autouse=True)
+def local_runner_ready():
+    # Route selection tests fake the network and must not depend on a locally
+    # downloaded Sentinel runtime. The readiness-failure test overrides this.
+    with patch("sms_tool.commands.registration.ensure_batch_sentinel_readiness"):
+        yield
+
+
 def _args(**overrides):
     values = {"proxy": "http://first.example:8080", "proxy_explicit": False, "proxy_pool": ""}
     values.update(overrides)

@@ -131,37 +131,43 @@ _message_received_ts = message_received_ts
 
 
 def email_otp_candidate(mailbox, msg, keyword="", issued_after_unix=0):
+    candidate, _reason = evaluate_email_otp_candidate(mailbox, msg, keyword, issued_after_unix)
+    return candidate
+
+
+def evaluate_email_otp_candidate(mailbox, msg, keyword="", issued_after_unix=0):
+    """Return the candidate and a fixed diagnostic reason, without message contents."""
     if issued_after_unix > 0:
         recv_ts = message_received_ts(msg)
         if recv_ts and recv_ts < issued_after_unix:
-            return None
+            return None, "before_window"
     subject = str((msg or {}).get("subject") or "")
     sender = _message_sender(msg)
     if _bad_otp_sender(sender):
-        return None
+        return None, "sender_rejected"
     if _requires_openai_sender_filter(mailbox) and _sender_has_address(sender) and not _allowed_otp_sender(sender):
-        return None
+        return None, "sender_rejected"
     if keyword:
         subject_lc = subject.lower()
         keywords = [part.strip().lower() for part in str(keyword).split("|") if part.strip()]
         if keywords and not any(part in subject_lc for part in keywords):
-            return None
+            return None, "subject_mismatch"
     recipients = _message_recipients(msg)
     if recipients and not _recipient_matches_mailbox(getattr(mailbox, "email", ""), recipients):
-        return None
+        return None, "recipient_mismatch"
     body = subject + "\n"
     body += str((msg or {}).get("bodyPreview") or "") + "\n"
     body += str((((msg or {}).get("body") or {}).get("content")) or "")
     if _message_looks_fake_otp_noise(body):
-        return None
+        return None, "message_noise"
     otp = extract_otp_from_text(body)
     if not otp:
-        return None
+        return None, "no_code"
     return {
         "otp": otp,
         "id": message_id(msg),
         "received_ts": message_received_ts(msg),
-    }
+    }, "matched"
 
 
 _email_otp_candidate = email_otp_candidate

@@ -117,8 +117,15 @@ def preflight_registration_before_mailbox(args: Any, ctx: RegistrationCommandCon
         proxy=selected_proxy,
     )
     ensure_batch_sentinel_readiness(ctx.runtime_config, selected_driver)
-    # Every remaining driver launches its browser locally, so a Sentinel/
-    # ChatGPT probe from this process measures the real registration egress.
+    return preflight_auth_routes(args, ctx, candidates=candidates)
+
+
+def preflight_auth_routes(
+    args: Any, ctx: RegistrationCommandContext, *, operation_label: str = "注册", candidates: list[Any] | None = None
+) -> dict:
+    """Screen configured auth routes without imposing registration-driver requirements."""
+    if candidates is None:
+        candidates = ctx.proxy_pool_values(args) or [None]
     from ..registration.orchestrator import registration_network_preflight
 
     per_host_limit, budget_seconds = _preflight_limits(ctx.runtime_config)
@@ -130,7 +137,9 @@ def preflight_registration_before_mailbox(args: Any, ctx: RegistrationCommandCon
     skipped_hosts: dict[str, int] = {}
     successful_routes: list[tuple[str, dict]] = []
 
-    safe_print(f"[*] 注册预检：{total} 个候选路由（单候选上限 {per_host_limit} 次、总预算 {budget_seconds:.0f}s）")
+    safe_print(
+        f"[*] {operation_label}预检：{total} 个候选路由（单候选上限 {per_host_limit} 次、总预算 {budget_seconds:.0f}s）"
+    )
 
     # 并发探测（2026-09-18）：串行时启动开销与候选数成正比 —— 实测 10 个候选
     # 124s，而 ``select_registration_proxy_pool`` 早就在用
@@ -169,7 +178,7 @@ def preflight_registration_before_mailbox(args: Any, ctx: RegistrationCommandCon
                 elapsed_total = time.time() - started
                 if elapsed_total > budget_seconds:
                     safe_print(
-                        f"[!] 注册预检超时：已用 {elapsed_total:.0f}s / 预算 {budget_seconds:.0f}s，"
+                        f"[!] {operation_label}预检超时：已用 {elapsed_total:.0f}s / 预算 {budget_seconds:.0f}s，"
                         f"放弃剩余候选（已试 {attempted}/{total}）"
                     )
                     timed_out = True
@@ -211,13 +220,13 @@ def preflight_registration_before_mailbox(args: Any, ctx: RegistrationCommandCon
                     weight = per_host_limit if challenge else 1
                     batch_failures[label] = batch_failures.get(label, 0) + weight
                     safe_print(
-                        f"[!] 注册预检 {index}/{total} {label} "
+                        f"[!] {operation_label}预检 {index}/{total} {label} "
                         + ("被 Cloudflare 挑战" if challenge else "失败")
                         + f" ({elapsed:.1f}s)：{sanitize_log_text(exc)[:160]}"
                     )
                     continue
                 batch_ok_hosts.add(label)
-                safe_print(f"[*] 注册预检 {index}/{total} {label} 可用（{elapsed:.1f}s）")
+                safe_print(f"[*] {operation_label}预检 {index}/{total} {label} 可用（{elapsed:.1f}s）")
                 probes[index] = (str(result.get("proxy") or candidate or "").strip(), result)
             # 主机计数按**整批**结算，不按完成序 —— 否则「成功清零 / 失败累加」
             # 的先后会让同一个出口的计数随线程调度随机化。
@@ -234,13 +243,13 @@ def preflight_registration_before_mailbox(args: Any, ctx: RegistrationCommandCon
 
     if skipped_hosts:
         summary = ", ".join(f"{host}×{count}" for host, count in sorted(skipped_hosts.items()))
-        safe_print(f"[!] 注册预检：以下出口主机连续失败已达上限，剩余候选已跳过：{summary}")
+        safe_print(f"[!] {operation_label}预检：以下出口主机连续失败已达上限，剩余候选已跳过：{summary}")
     if successful_routes:
         healthy = list(dict.fromkeys(route for route, _result in successful_routes if route))
         args.proxy_pool = "\n".join(healthy)
         args.proxy = healthy[0] if healthy else None
         safe_print(
-            f"[*] 注册预检完成：{len(successful_routes)}/{attempted} 条实测可用，批次只使用通过 OpenAI 边界检查的路由"
+            f"[*] {operation_label}预检完成：{len(successful_routes)}/{attempted} 条实测可用，批次只使用通过 OpenAI 边界检查的路由"
         )
         return successful_routes[0][1]
     raise RuntimeError(

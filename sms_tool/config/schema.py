@@ -468,8 +468,9 @@ def validate_config(config: Mapping[str, Any], *, workflow: str | None = None) -
             value = str(email.get(key) or "").strip()
             if value and urlsplit(value).scheme not in {"http", "https"}:
                 errors.append(f"email_registration.{key} must be an http(s) URL")
-        if "use_as_username" in email and not isinstance(email.get("use_as_username"), bool):
-            errors.append("email_registration.use_as_username must be a boolean")
+        for key in ("use_as_username", "mailbox_proxy_enabled"):
+            if key in email and not isinstance(email.get(key), bool):
+                errors.append(f"email_registration.{key} must be a boolean")
         for key in ("gmail", "remail", "smailr"):
             if key in email and not isinstance(email.get(key), Mapping):
                 errors.append(f"email_registration.{key} must be an object")

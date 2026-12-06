@@ -236,6 +236,35 @@ namespace SmsWorkbench
                 TemporaryFiles: tempFiles);
         }
 
+        public static BackendCommandPlan CreateSingleSms(
+            string credentialLine,
+            IReadOnlyList<string> proxyPool,
+            string? phoneSource = null,
+            string? tempDirectory = null)
+        {
+            RequireArgument(credentialLine, nameof(credentialLine));
+            // The backend owns parsing. Transport the raw line through a temporary
+            // file so passwords and TOTP seeds never appear in command arguments.
+            var args = new List<string>
+            {
+                "--one-click-sms", "--workers", "1", "--refresh-timeout", "60", "--single-sms-email-otp-stdin"
+            };
+            AppendPhoneSource(args, phoneSource);
+            AppendProxyPool(args, proxyPool);
+            string path = Path.Combine(TempDirectory(tempDirectory), UniqueTempFileName("single_sms_"));
+            try
+            {
+                File.WriteAllText(path, credentialLine, Utf8NoBom);
+                args.AddRange(new[] { "--single-sms-file", path });
+                return new BackendCommandPlan("单次接码", args, TemporaryFiles: new[] { path });
+            }
+            catch
+            {
+                if (File.Exists(path)) File.Delete(path);
+                throw;
+            }
+        }
+
         // ── Account liveness (测活) ─────────────────────────────────────
 
         public static BackendCommandPlan CreateAccountScan(

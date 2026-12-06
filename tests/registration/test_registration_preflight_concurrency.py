@@ -23,8 +23,17 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from sms_tool import cli
 from sms_tool.commands.registration import _preflight_host_label
+
+
+@pytest.fixture(autouse=True)
+def local_runner_ready():
+    # This suite exercises concurrent route probes, not Sentinel installation.
+    with patch("sms_tool.commands.registration.ensure_batch_sentinel_readiness"):
+        yield
 
 
 def _args(**overrides):

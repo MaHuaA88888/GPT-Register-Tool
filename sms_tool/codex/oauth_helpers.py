@@ -46,7 +46,7 @@ from ..transport.auth_headers import (
 )
 from ..transport.endpoints import AUTH_BASE
 from ..transport.http_backend import new_session as new_session
-from ..transport.http_client import request_with_retry as request_with_retry
+from ..transport.http_client import request_with_retry as request_with_retry, raise_if_session_circuit_open
 from ..transport.http_utils import (
     absolute_url,
     create_account_continue_url as _create_account_continue_url,
@@ -542,6 +542,32 @@ def follow_redirects_impl(session, start_url, max_redirects, *, request_fn):
             allow_redirects=False,
             impersonate=auth_impersonate(),
         )
+        if response.status_code in (403, 429):
+            # A rejected navigation is not a usable login page. Otherwise the
+            # next raw authorize/continue POST can report invalid_state before
+            # the following navigation finally notices the session circuit.
+            headers = {str(key).lower(): value for key, value in (getattr(response, "headers", {}) or {}).items()}
+            content_type = str(headers.get("content-type", "")).lower()
+            response_kind = "html" if "html" in content_type else "json" if "json" in content_type else "other"
+            cf_challenge = str(headers.get("cf-mitigated", "")).lower() == "challenge"
+            _emit(
+                _LOGGER,
+                "[OAuth 访问失败] 授权跳转返回 HTTP %s，响应类型=%s，CF 挑战响应头=%s；已停止当前登录流程。",
+                response.status_code,
+                response_kind,
+                "yes" if cf_challenge else "no",
+                extra={
+                    "event": "oauth_redirect_rejected",
+                    "http_status": response.status_code,
+                    "response_kind": response_kind,
+                    "cf_challenge_header": cf_challenge,
+                },
+            )
+            # The transport owns the Retry-After/default policy and its state.
+            # Preserve that failure without clearing the breaker or retrying.
+            raise_if_session_circuit_open(session)
+            # Injected request implementations may not install a circuit.
+            raise RuntimeError(f"oauth_redirect_failed:http_{response.status_code}")
         if response.status_code not in (301, 302, 303, 307, 308):
             return response, current_url
         location = response.headers.get("Location", "")
@@ -751,26 +777,44 @@ def complete_email_otp_impl(
     codex_sentinel_fn,
     with_sentinel_fn,
     next_url_fn,
+    email_otp_input=None,
 ):
-    mailbox = mailbox_from_data_fn(data)
-    if mailbox is None:
+    mailbox = mailbox_from_data_fn(data) if email_otp_input is None else None
+    if mailbox is None and email_otp_input is None:
         return {"ok": False, "mode": "codex_oauth_pkce", "error": "email_otp_required_missing_mailbox"}
     issued_after = int(time.time())
-    with contextlib.suppress(Exception):
-        session.post(
+    if email_otp_input is not None:
+        sent = request_with_retry(
+            session,
+            "post",
             endpoints.AUTH_BASE + "/api/accounts/email-otp/send",
             headers=_oai_headers(did, {"Referer": current_url, "content-type": "application/json"}),
             json={},
             timeout=30,
+            attempts=1,
             impersonate=auth_impersonate(),
         )
-    code = poll_email_otp_fn(
-        mailbox,
-        subject_keyword=LOGIN_EMAIL_OTP_SUBJECT_KEYWORD,
-        timeout=min(max(int(timeout or 180), 30), 300),
-        issued_after_unix=issued_after,
-        proxy=proxy,
-    )
+        if not 200 <= sent.status_code < 300:
+            return {"ok": False, "error": f"email_otp_send_failed:{sent.status_code}"}
+        code = str(email_otp_input() or "").strip()
+        if len(code) != 6 or not code.isascii() or not code.isdigit():
+            return {"ok": False, "error": "manual_email_otp_invalid_response"}
+    else:
+        with contextlib.suppress(Exception):
+            session.post(
+                endpoints.AUTH_BASE + "/api/accounts/email-otp/send",
+                headers=_oai_headers(did, {"Referer": current_url, "content-type": "application/json"}),
+                json={},
+                timeout=30,
+                impersonate=auth_impersonate(),
+            )
+        code = poll_email_otp_fn(
+            mailbox,
+            subject_keyword=LOGIN_EMAIL_OTP_SUBJECT_KEYWORD,
+            timeout=min(max(int(timeout or 180), 30), 300),
+            issued_after_unix=issued_after,
+            proxy=proxy,
+        )
     if not code:
         return {"ok": False, "mode": "codex_oauth_pkce", "error": "email_otp_poll_timeout"}
     validate = session.post(
@@ -790,7 +834,7 @@ def complete_email_otp_impl(
             "ok": False,
             "mode": "codex_oauth_pkce",
             "error": f"email_otp_validate_failed:{validate.status_code}",
-            "body": validate.text[:300],
+            **({"body": validate.text[:300]} if email_otp_input is None else {}),
         }
     return {"ok": True, "next_url": next_url_fn(validate)}
 

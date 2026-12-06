@@ -67,6 +67,7 @@ from ..providers.mailbox_graph import MailboxAuthInvalidError
 from .errors import MailboxEndpointUnavailableError
 from .quarantine import filter_quarantined_mailboxes, prune_quarantine_against_pool
 from ..providers import mailbox_icloud_url
+from ..providers import ports as provider_ports
 from ..providers import mailbox_smailr
 from . import strategies as mailbox_strategies
 from typing import Any
@@ -316,6 +317,10 @@ def _configured_mailbox_proxy(runtime_config: ConfigInput = None):
 
 
 def resolve_mailbox_proxy(proxy=None, runtime_config: ConfigInput = None):
+    from ..proxy.routing import mailbox_proxy_enabled
+
+    if not mailbox_proxy_enabled(_config_data(runtime_config)):
+        return ""
     return _configured_mailbox_proxy(runtime_config) or _normalize_mailbox_proxy(proxy)
 
 
@@ -333,8 +338,10 @@ def mailbox_proxy_candidates(proxy=None, runtime_config: ConfigInput = None):
     values = []
     # Optional canonical lane (``proxy.lanes.mailbox``) is authoritative when
     # present; absent, the legacy mailbox keys below are used unchanged.
-    from ..proxy.routing import canonical_lane_pool, legacy_mailbox_proxy_candidates
+    from ..proxy.routing import canonical_lane_pool, legacy_mailbox_proxy_candidates, mailbox_proxy_enabled
 
+    if not mailbox_proxy_enabled(config):
+        return [""]
     canonical = canonical_lane_pool(config, "mailbox")
     if canonical:
         values = list(canonical)
@@ -961,7 +968,7 @@ def fetch_mailbox_messages_local(mailbox, limit=25, proxy=None):
         # "https": ..}`` mapping is accepted at runtime and is what every other
         # call site in this repo passes (see payment/wire.py). Annotating as
         # ``Any`` states that instead of pretending the shapes differ.
-        proxies: Any = {"http": proxy, "https": proxy} if proxy else None
+        proxies: Any = provider_ports.mailbox_http_proxies(proxy)
         r = curl_requests.get(
             graph_url, params=params, headers=headers, proxies=proxies, impersonate="chrome124", timeout=30
         )

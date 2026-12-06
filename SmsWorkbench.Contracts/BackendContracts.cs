@@ -16,6 +16,8 @@ namespace SmsWorkbench
         TimeSpan Timeout,
         IReadOnlyDictionary<string, string> EnvironmentVariables)
     {
+        public Func<int, CancellationToken, Task<string?>>? EmailOtpInput { get; init; }
+
         public static BackendCommand Create(
             string name,
             IEnumerable<string> arguments,

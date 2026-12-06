@@ -390,6 +390,10 @@ def main():
 
     parser = build_parser()
     args = parser.parse_args()
+    if getattr(args, "single_sms_file", None) and not args.one_click_sms:
+        parser.error("--single-sms-file requires --one-click-sms")
+    if getattr(args, "single_sms_email_otp_stdin", False) and not getattr(args, "single_sms_file", None):
+        parser.error("--single-sms-email-otp-stdin requires --single-sms-file")
     if args.register_and_import:
         args.import_cpa = True
     _normalize_proxy_args(args)

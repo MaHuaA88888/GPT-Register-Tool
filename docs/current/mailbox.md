@@ -40,7 +40,81 @@ iCloud and other compatible providers use the shared settle loop. ReMail's wire
 contract (orders, batch idempotency, pickup and the `fetch` state machine) is
 [remail-api.md](remail-api.md); this file stays about capability and disposition.
 
+## iCloud OTP URLs
+
+The `icloud_url` provider accepts `email----http(s)://host/api/v1/otp?token=...`.
+For the `t508708/icloud-mail` OTP API it preserves the supplied URL, including
+token encoding and query filters. The API rejects the legacy HTML listing's
+`n` parameter, so neither baseline snapshots nor later reads add it. Other
+HTML forwarding channels keep their existing listing-limit behavior.
+Bare `otp` objects, newest-first arrays and empty arrays use the existing JSON
+OTP parser. The gateway's five-hyphen TXT separator must be changed to four
+hyphens before import. Use its OTP link, not an inbox sharing-page token.
+
+A request timeout means no complete HTTP response was received within the
+request budget. Diagnostics report the budget and whether an explicit proxy
+was selected, without printing URLs, mailbox tokens, proxy credentials or codes.
+The first polling window can end before a resend while the account's overall
+OTP wait continues; a `timeout` line alone is not a final registration result.
+
+## Smailr message reading
+
+`providers/smailr_client.py` reads the mailbox's `INBOX` through the documented
+`/api/v1/mailboxes/{id}/mails` and `/api/v1/mails/{id}` endpoints. Junk and
+quarantined mail are outside this query. The API key needs `mail:read`; creating
+a mailbox alone does not prove that reading mail is authorized. See the
+[Smailr API reference](https://smailr.com/app/developer-docs.html).
+
+Smailr text and HTML bodies are normalized to visible text before OTP extraction.
+Inline CSS must not cause a visible code to be discarded as formatting noise.
+Full detail bodies replace list previews, and recipient display names are parsed
+to addresses before the existing recipient check. Timestamp, sender, recipient
+and already-used-code checks still apply. Unrecognized list responses raise an
+error instead of looking like an empty inbox.
+
+The poller emits `smailr_otp_poll_observation` to the operator and structured
+logs on changed observations and periodically while waiting. Counts distinguish
+an empty inbox, time filtering, recipient/sender rejection, missing codes and
+detail fetch failures; no mail body, OTP, address or API key is included.
+`mailbox/mail_otp.py:evaluate_email_otp_candidate` owns both the decision and its
+diagnostic reason. The original `email_otp_candidate` interface remains available.
+An accepted send request and a poll timeout do not identify which filter or
+delivery issue occurred; compare these observations with the same mailbox in
+Smailr's web interface.
+
+The registration log reports the server's `email_verification_mode` from the
+existing redacted auth summary. A local passwordless flow must not be logged as
+`passwordless_signup` when the server says `passwordless_login`; neither the
+local flow label nor an accepted send request proves a new account was created.
+
+## Desktop mailbox lookup
+
+`DesktopReadClient` checks the operation's `ok`/`error` before reading a temporary
+credential file, both over the resident channel and the one-shot fallback.
+`account_not_found` means the account index has no matching row;
+`mailbox_credentials_missing` means the row cannot supply a mailbox credential
+line. These must not be replaced with a generic missing-temporary-file error.
+
+`RegistrationWorkflowCoordinator` can recover a matching line from the row's
+source file and the configured pool files. `MailboxPoolFileStore.EmailForLine`
+owns address extraction, including `smailr://`, and lookup uses full normalized
+address equality. Cancelling a lookup stops the operation. A ChatGPT login
+password and TOTP seed alone do not provide permission to read its iCloud inbox;
+single-account SMS uses the manual email-code prompt when required.
+
 ## Proxy candidates
+
+`email_registration.mailbox_proxy_enabled` is the Settings checkbox
+“启用邮箱收件代理（关闭后直连）”. Turning it off forces mailbox reads,
+baseline snapshots and OTP polling to connect directly, ignoring saved mailbox
+proxy pools, the operation proxy and HTTP(S)/ALL_PROXY environment settings.
+The HTTP providers use explicit empty per-scheme proxy values; the urllib
+fallback disables its proxy handler. Gmail IMAP uses a direct socket.
+Registration's own proxy configuration is independent. Saved mailbox proxy
+values are retained so they can be reused when the checkbox is enabled again.
+The missing-key default is enabled for compatibility with existing installs.
+
+When the checkbox is enabled, the existing routing rules apply:
 
 The configured mailbox proxy remains first. When
 `email_registration.mailbox_proxy_fallback_to_operation_proxy` is enabled

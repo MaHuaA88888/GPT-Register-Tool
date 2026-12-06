@@ -119,7 +119,7 @@ namespace SmsWorkbench.Services
             return parts.Length >= 4;
         }
 
-        private static string EmailForLine(string line)
+        internal static string EmailForLine(string line)
         {
             string value = NormalizeLine(line);
             if (value.StartsWith("gmail://", StringComparison.OrdinalIgnoreCase))
@@ -128,6 +128,8 @@ namespace SmsWorkbench.Services
                 value = value.Substring("cfworker://".Length);
             else if (value.StartsWith("remail://", StringComparison.OrdinalIgnoreCase))
                 value = value.Substring("remail://".Length);
+            else if (value.StartsWith("smailr://", StringComparison.OrdinalIgnoreCase))
+                value = value.Substring("smailr://".Length);
             if (value.Contains("----")) return value.Split(new[] { "----" }, StringSplitOptions.None)[0];
             if (value.Contains("---")) return value.Split(new[] { "---" }, StringSplitOptions.None)[0];
             if (value.Contains('@') && !value.Contains(' ')) return value;

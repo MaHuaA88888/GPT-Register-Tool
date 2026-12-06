@@ -10,6 +10,15 @@ def register(parser: argparse.ArgumentParser) -> None:
         help="Run Codex OAuth login for selected account(s), complete phone SMS verification, and store RT",
     )
     parser.add_argument(
+        "--single-sms-file",
+        help="Use one email---password----TOTP-secret line with --one-click-sms (password login, no mailbox selection)",
+    )
+    parser.add_argument(
+        "--single-sms-email-otp-stdin",
+        action="store_true",
+        help="Request manual email codes from the desktop through stdin (requires --single-sms-file)",
+    )
+    parser.add_argument(
         "--one-click-scan",
         action="store_true",
         help="Batch OAuth scan accounts for account_deactivated and add-phone/secondary phone verification",

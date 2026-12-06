@@ -178,7 +178,8 @@ def _apply_edge_challenge_policy(session, response, caller, url, kwargs, *, rota
     return retried, retried_verdict == EDGE_CHALLENGE, True
 
 
-def _raise_if_circuit_open(session):
+def raise_if_session_circuit_open(session):
+    """Stop a workflow before it advances past a response that opened its circuit."""
     state = _session_circuit(session)
     remaining = float(state.get("blocked_until") or 0.0) - time.time()
     if remaining > 0:
@@ -289,7 +290,7 @@ def request_with_retry(session, method, url, *, label="", attempts=None, retry_d
     rotations = 0
     for attempt in range(1, max_attempts + 1):
         try:
-            _raise_if_circuit_open(session)
+            raise_if_session_circuit_open(session)
             attempt_kwargs = dict(kwargs)
             if attempt > 1:
                 # OTP waits frequently leave an upstream keep-alive socket stale.

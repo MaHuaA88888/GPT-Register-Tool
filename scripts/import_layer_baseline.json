@@ -1,5 +1,5 @@
 {
-  "delayed_cross_dir_edges": 305,
+  "delayed_cross_dir_edges": 308,
   "minority_edges": 19,
   "mutual_pairs": 7,
   "ordered_pairs": 126,
@@ -63,7 +63,7 @@
     "sms_tool/mailbox -> sms_tool": 3,
     "sms_tool/mailbox -> sms_tool/kernel": 5,
     "sms_tool/mailbox -> sms_tool/observability": 2,
-    "sms_tool/mailbox -> sms_tool/providers": 10,
+    "sms_tool/mailbox -> sms_tool/providers": 11,
     "sms_tool/observability -> sms_tool/kernel": 2,
     "sms_tool/pay_link -> sms_tool": 5,
     "sms_tool/pay_link -> sms_tool/kernel": 5,
@@ -131,6 +131,6 @@
     "sms_tool/transport -> sms_tool/kernel": 8,
     "sms_tool/transport -> sms_tool/observability": 1
   },
-  "total_module_edges": 579,
+  "total_module_edges": 580,
   "type_only_edges": 13
 }

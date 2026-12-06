@@ -124,6 +124,8 @@ def refresh_codex_oauth_session(
     phone_pool=None,
     phone_probe_only=False,
     persist=True,
+    password_login_only=False,
+    email_otp_input=None,
 ):
     if _is_terminal_account_data(data):
         return {
@@ -140,6 +142,8 @@ def refresh_codex_oauth_session(
         force_email_otp_login=force_email_otp_login,
         phone_pool=phone_pool,
         phone_probe_only=phone_probe_only,
+        **({"password_login_only": True} if password_login_only else {}),
+        **({"email_otp_input": email_otp_input} if email_otp_input is not None else {}),
     )
     if not result.get("ok"):
         return result
@@ -164,16 +168,19 @@ def collect_codex_oauth_tokens(
     phone_pool=None,
     phone_probe_only=False,
     browser_headless: bool | None = None,
+    password_login_only=False,
+    email_otp_input=None,
 ):
     select_auth_fingerprint(rotate=True)
     email = str(data.get("email") or "").strip().lower()
     if not email:
         return {"ok": False, "mode": "codex_oauth_pkce", "error": "missing_email"}
     oauth = _new_oauth_request()
-    if session is None:
-        session = _new_codex_session(proxy=proxy, device_id=data.get("device_id", ""))
-        import_cookie_header(session, data.get("cookie_header", ""), "chatgpt.com")
-        import_cached_auth_cookies(session)
+    if session is None or password_login_only:
+        session = _new_codex_session(proxy=proxy, device_id="" if password_login_only else data.get("device_id", ""))
+        if not password_login_only:
+            import_cookie_header(session, data.get("cookie_header", ""), "chatgpt.com")
+            import_cached_auth_cookies(session)
     elif proxy:
         session.proxies = {"http": proxy, "https": proxy}
 
@@ -202,6 +209,8 @@ def collect_codex_oauth_tokens(
             phone_pool=phone_pool,
             phone_probe_only=phone_probe_only,
             browser_headless=browser_headless,
+            **({"password_login_only": True} if password_login_only else {}),
+            **({"email_otp_input": email_otp_input} if email_otp_input is not None else {}),
         )
         result.setdefault("mode", "codex_oauth_pkce")
         # ``login_stage`` is the one field that tells the two costs apart.
@@ -232,6 +241,8 @@ def _login_and_exchange(
     phone_pool=None,
     phone_probe_only=False,
     browser_headless: bool | None = None,
+    password_login_only=False,
+    email_otp_input=None,
 ):
     max_restarts = 2
     for restart_attempt in range(max_restarts + 1):
@@ -285,6 +296,8 @@ def _login_and_exchange(
             phone_pool=phone_pool,
             phone_probe_only=phone_probe_only,
             browser_headless=browser_headless,
+            **({"password_login_only": True} if password_login_only else {}),
+            **({"email_otp_input": email_otp_input} if email_otp_input is not None else {}),
         )
         if not result.get("needs_session_restart") or restart_attempt >= max_restarts:
             return result
@@ -311,12 +324,57 @@ def _run_protocol_login_stages(
     phone_pool=None,
     phone_probe_only=False,
     browser_headless: bool | None = None,
+    password_login_only=False,
+    email_otp_input=None,
 ):
     allow_takeover = bool(force_email_otp_login or _allow_passwordless_takeover())
     stage = _detect_protocol_stage(current_url)
     data.setdefault("codex_oauth_protocol", {})
     data["codex_oauth_protocol"]["stage"] = stage
     _emit(_LOGGER, f"[*] Codex OAuth protocol stage: {stage}")
+
+    if password_login_only:
+        if stage == "email_otp" and email_otp_input is not None:
+            email_result = _complete_email_otp(
+                session, data, did, current_url, proxy=proxy, timeout=timeout, email_otp_input=email_otp_input
+            )
+            if not email_result.get("ok"):
+                return email_result
+            _, current_url = _follow_redirects(session, email_result.get("next_url", ""), proxy=proxy)
+            stage = _detect_protocol_stage(current_url)
+            if stage != "password":
+                return _finish_authorization(
+                    session,
+                    oauth,
+                    did,
+                    current_url,
+                    proxy=proxy,
+                    phone_pool=phone_pool,
+                    phone_probe_only=phone_probe_only,
+                )
+        if stage != "password":
+            return {
+                "ok": False,
+                "error": "password_login_email_otp_required"
+                if stage == "email_otp"
+                else f"password_login_unexpected_stage:{stage}",
+                "message": "单次接码需要密码登录；服务端要求其他验证时，请先完成相应验证。",
+                "protocol_stage": stage,
+            }
+        return _password_login_and_exchange(
+            session,
+            oauth,
+            data,
+            did,
+            current_url,
+            proxy=proxy,
+            timeout=timeout,
+            phone_pool=phone_pool,
+            phone_probe_only=phone_probe_only,
+            browser_headless=browser_headless,
+            allow_email_otp=False,
+            email_otp_input=email_otp_input,
+        )
 
     if _codex_oauth_protocol_ready_stage(stage):
         final = _finish_authorization(
@@ -675,9 +733,13 @@ def _password_login_and_exchange(
     phone_pool=None,
     phone_probe_only=False,
     browser_headless: bool | None = None,
+    allow_email_otp=True,
+    email_otp_input=None,
 ):
-    password = str(data.get("password") or "").strip()
-    if not password:
+    password = str(data.get("password") or "")
+    if allow_email_otp:
+        password = password.strip()
+    if not password.strip():
         return {
             "ok": False,
             "mode": "codex_oauth_pkce",
@@ -741,7 +803,21 @@ def _password_login_and_exchange(
         }
 
     if _needs_email_otp(current_url):
-        email_otp_result = _complete_email_otp(session, data, did, current_url, proxy=proxy, timeout=timeout)
+        if not allow_email_otp and email_otp_input is None:
+            return {
+                "ok": False,
+                "error": "password_login_email_otp_required",
+                "message": "服务端额外要求邮箱验证码，单次接码未提供邮箱收信凭据。",
+            }
+        email_otp_result = _complete_email_otp(
+            session,
+            data,
+            did,
+            current_url,
+            proxy=proxy,
+            timeout=timeout,
+            **({"email_otp_input": email_otp_input} if email_otp_input is not None else {}),
+        )
         if not email_otp_result.get("ok"):
             return email_otp_result
         _, current_url = _follow_redirects(session, email_otp_result.get("next_url", ""), proxy=proxy)
@@ -849,7 +925,7 @@ def _finish_phone_authorization_locked(session, oauth, did, current_url, proxy=N
     )
 
 
-def _complete_email_otp(session, data, did, current_url, proxy=None, timeout=180):
+def _complete_email_otp(session, data, did, current_url, proxy=None, timeout=180, email_otp_input=None):
     return _complete_email_otp_impl(
         session,
         data,
@@ -862,6 +938,7 @@ def _complete_email_otp(session, data, did, current_url, proxy=None, timeout=180
         codex_sentinel_fn=_codex_sentinel,
         with_sentinel_fn=with_sentinel,
         next_url_fn=_next_url,
+        email_otp_input=email_otp_input,
     )
 
 

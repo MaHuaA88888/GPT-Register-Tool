@@ -232,8 +232,10 @@
     "sms_tool/providers/mailbox_remail.py -> sms_tool.storage": "deferred",
     "sms_tool/providers/mailbox_smailr.py -> sms_tool.providers.smailr_client": "provider",
     "sms_tool/providers/mailbox_smailr.py -> sms_tool.storage": "deferred",
+    "sms_tool/providers/ports.py -> sms_tool.config": "deferred",
     "sms_tool/providers/ports.py -> sms_tool.mailbox.pool_writer": "deferred",
     "sms_tool/providers/ports.py -> sms_tool.observability.operator_output": "deferred",
+    "sms_tool/providers/ports.py -> sms_tool.proxy.routing": "deferred",
     "sms_tool/providers/ports.py -> sms_tool.transport.http_client": "deferred",
     "sms_tool/providers/smailr_client.py -> sms_tool.mailbox.mail_otp": "deferred",
     "sms_tool/providers/smailr_client.py -> sms_tool.mailbox.poll": "deferred",
@@ -389,7 +391,7 @@
     "sms_tool/importers/sub2api.py": 1,
     "sms_tool/mailbox/quarantine.py": 3,
     "sms_tool/mailbox/reclaim.py": 3,
-    "sms_tool/mailbox/router.py": 1,
+    "sms_tool/mailbox/router.py": 2,
     "sms_tool/mailbox/service.py": 2,
     "sms_tool/mailbox/strategies.py": 9,
     "sms_tool/observability/logging_setup.py": 6,
@@ -417,7 +419,7 @@
     "sms_tool/providers/mailbox_cfworker.py": 2,
     "sms_tool/providers/mailbox_remail.py": 1,
     "sms_tool/providers/mailbox_smailr.py": 6,
-    "sms_tool/providers/ports.py": 3,
+    "sms_tool/providers/ports.py": 5,
     "sms_tool/providers/smailr_client.py": 2,
     "sms_tool/providers/sms_vendor_api.py": 1,
     "sms_tool/proxy/admin.py": 2,
@@ -464,10 +466,10 @@
   },
   "reasons": {
     "cycle": 4,
-    "deferred": 205,
+    "deferred": 207,
     "provider": 32,
     "startup": 103,
     "test-seam": 0
   },
-  "total": 445
+  "total": 448
 }

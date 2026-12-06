@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import urllib.parse
+from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping
 
 from . import ports
@@ -35,6 +36,10 @@ from . import ports
 SMS_ACTIVATE_PROVIDERS = frozenset({"smsbower", "herosms", "grizzly"})
 NEXSMS_PROVIDERS = frozenset({"nexsms"})
 OPENAI_SERVICE = "dr"
+
+
+class _VendorApiError(ValueError):
+    """A credential-free failure code safe to send to the desktop."""
 
 
 def family_of(provider: Any) -> str:
@@ -59,7 +64,10 @@ def _session():
 
 
 def _get(session, url: str) -> str:
-    response = ports.request(session, "get", url, timeout=20, label="SMS vendor API")
+    response = ports.request(session, "get", url, timeout=20, attempts=1, label="SMS vendor API")
+    status = int(getattr(response, "status_code", 200))
+    if not 200 <= status < 300:
+        raise _VendorApiError(f"http_{status}")
     return str(getattr(response, "text", "") or "")
 
 
@@ -77,9 +85,14 @@ def read_balance(provider: Any, api_key: str, endpoint: str) -> dict[str, Any]:
     try:
         if family == "sms-activate":
             body = _get(session, f"{base}?action=getBalance&api_key={urllib.parse.quote(key)}")
-            for line in body.splitlines():
+            decoded = _json(body)
+            if isinstance(decoded, str):
+                body = decoded
+            for line in body.strip().splitlines():
                 if line.startswith("ACCESS_BALANCE:"):
-                    return {"ok": True, "balance": line.split(":", 1)[1].strip()}
+                    balance = _price(line.split(":", 1)[1])
+                    if balance:
+                        return {"ok": True, "balance": balance}
             return {"ok": False, "error": _first_error(body) or "balance_missing"}
         body = _get(session, f"{base}/api/balance?apiKey={urllib.parse.quote(key)}")
         payload = _json(body)
@@ -97,8 +110,10 @@ def read_balance(provider: Any, api_key: str, endpoint: str) -> dict[str, Any]:
             if isinstance(payload, Mapping)
             else "balance_missing",
         }
-    except Exception as exc:  # broad-except: compat - the dialog shows the reason
-        return {"ok": False, "error": f"transport:{exc}"}
+    except _VendorApiError as exc:
+        return {"ok": False, "error": str(exc)}
+    except Exception as exc:  # broad-except: compat - never expose URLs containing keys
+        return {"ok": False, "error": f"transport:{type(exc).__name__}"}
     finally:
         try:
             session.close()
@@ -132,8 +147,10 @@ def read_catalog(provider: Any, api_key: str, endpoint: str, service: str = "") 
             rentable = [country for country in countries if country["tiers"]]
             return {"ok": True, "countries": rentable}
         return _nexsms_catalog(session, base, key, str(service or OPENAI_SERVICE))
-    except Exception as exc:  # broad-except: compat - the dialog shows the reason
-        return {"ok": False, "error": f"transport:{exc}"}
+    except _VendorApiError as exc:
+        return {"ok": False, "error": str(exc)}
+    except Exception as exc:  # broad-except: compat - never expose URLs containing keys
+        return {"ok": False, "error": f"transport:{type(exc).__name__}"}
     finally:
         try:
             session.close()
@@ -149,12 +166,14 @@ def read_catalog(provider: Any, api_key: str, endpoint: str, service: str = "") 
 def _sms_activate_countries(session, base: str, key: str) -> list[dict[str, Any]]:
     body = _get(session, f"{base}?action=getCountries&api_key={urllib.parse.quote(key)}")
     payload = _json(body)
-    if not isinstance(payload, Mapping):
-        raise ValueError("getCountries did not return JSON")
+    if not isinstance(payload, (Mapping, list)):
+        raise _VendorApiError("getCountries:" + (_first_error(body) or "invalid_response"))
     countries = []
-    for country_id, names in payload.items():
-        if str(country_id) == "0" or not isinstance(names, Mapping):
+    entries = payload.items() if isinstance(payload, Mapping) else enumerate(payload)
+    for country_id, names in entries:
+        if not isinstance(names, Mapping):
             continue
+        country_id = names.get("id", country_id)
         countries.append(
             {
                 "id": str(country_id),
@@ -170,28 +189,71 @@ def _sms_activate_prices(session, base: str, key: str, service: str) -> dict[str
     """``getPricesV3`` first, ``getPrices`` as the documented fallback."""
     quoted = urllib.parse.quote(key)
     quoted_service = urllib.parse.quote(service)
+    failures = []
+    valid_empty = False
     for action in ("getPricesV3", "getPrices"):
-        body = _get(session, f"{base}?action={action}&api_key={quoted}&service={quoted_service}")
-        payload = _json(body)
-        if not isinstance(payload, Mapping):
+        try:
+            body = _get(session, f"{base}?action={action}&api_key={quoted}&service={quoted_service}")
+        except _VendorApiError as exc:
+            if str(exc) not in {"http_404", "http_405"}:
+                raise _VendorApiError(f"{action}:{exc}") from None
+            failures.append(f"{action}:{exc}")
             continue
+        error = _first_error(body)
+        if error and error != "BAD_ACTION":
+            raise _VendorApiError(f"{action}:{error}")
+        payload = _json(body)
+        if not isinstance(payload, (Mapping, list)):
+            failures.append(f"{action}:" + (error or "invalid_response"))
+            continue
+        if not payload:
+            valid_empty = True
         tiers: dict[str, list[dict[str, Any]]] = {}
-        for country_id, entry in payload.items():
+        entries = payload.items() if isinstance(payload, Mapping) else enumerate(payload)
+        for country_id, entry in entries:
             if not isinstance(entry, Mapping):
                 continue
-            cost = entry.get("cost") if entry.get("cost") is not None else entry.get("price")
-            count = entry.get("count", entry.get("qty"))
-            if cost is None:
+            # The ordinary handler response is country -> service -> offer.
+            # V3 may add provider_id -> offer. Some deployments flatten service
+            # when it was supplied in the query, so retain that supported shape.
+            offered = entry.get(service, entry)
+            if not isinstance(offered, Mapping):
                 continue
-            tiers[str(country_id)] = [
-                {
-                    "price": str(cost),
-                    "count": int(count) if str(count or "").lstrip("-").isdigit() else -1,
-                }
-            ]
+            if "cost" in offered or "price" in offered:
+                offers = [("", offered)]
+            else:
+                # Do not read another service's nested offers as the requested service.
+                offers = list(offered.items()) if service in entry else []
+            country_tiers = []
+            for provider_id, offer in offers:
+                if not isinstance(offer, Mapping):
+                    continue
+                price = _price(offer.get("cost", offer.get("price")))
+                if not price:
+                    continue
+                count = offer.get("count", offer.get("qty"))
+                tier = {"price": price, "count": int(count) if str(count).lstrip("-").isdigit() else -1}
+                if provider_id:
+                    tier["provider_ids"] = str(offer.get("provider_id") or provider_id)
+                country_tiers.append(tier)
+            if country_tiers:
+                tiers[str(country_id)] = sorted(country_tiers, key=lambda tier: Decimal(tier["price"]))
         if tiers:
             return tiers
+        if payload:
+            failures.append(f"{action}:no_service_prices")
+    if failures and not valid_empty:
+        raise _VendorApiError(";".join(failures))
     return {}
+
+
+def _price(value: Any) -> str:
+    text = str(value if value is not None else "").strip()
+    try:
+        number = Decimal(text)
+        return text if number.is_finite() and number >= 0 else ""
+    except InvalidOperation:
+        return ""
 
 
 def _nexsms_catalog(session, base: str, key: str, service: str) -> dict[str, Any]:
@@ -263,9 +325,24 @@ def _json(text: str) -> Any:
 
 
 def _first_error(body: str) -> str:
-    for line in (body or "").splitlines():
+    decoded = _json(body)
+    text = decoded if isinstance(decoded, str) else body
+    for line in (text or "").strip().splitlines():
+        # Handler APIs commonly send these as plain text or a JSON string.
+        # Use fixed tokens only: vendor pages and transport errors can echo keys.
+        if line in {
+            "BAD_KEY",
+            "NO_KEY",
+            "NO_KEY_FOUND",
+            "BAD_ACTION",
+            "BAD_SERVICE",
+            "BAD_COUNTRY",
+            "NO_BALANCE",
+            "BANNED",
+        }:
+            return line
         if line.startswith("ERROR"):
-            return line.strip()
+            return "vendor_error"
     return ""
 
 

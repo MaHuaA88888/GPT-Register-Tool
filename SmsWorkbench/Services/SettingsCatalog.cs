@@ -181,6 +181,7 @@ namespace SmsWorkbench.Services
                     // blank and the backend resolves proxy.default / the lane pools.
                     Text("registration_proxy", Loc.T("注册代理（主，支持 host:port:user:password / http / socks5 / socks5h）"), "", ""),
                     Multiline("registration_proxy_pool", Loc.T("注册代理池（支持 host:port:user:password / http / socks5 / socks5h）"), ""),
+                    Boolean("mailbox_proxy_enabled", Loc.T("启用邮箱收件代理（关闭后直连）"), "email_registration.mailbox_proxy_enabled", true),
                     Text("mailbox_proxy", Loc.T("邮箱收件代理"), "", ""),
                     Multiline("mailbox_proxy_pool", Loc.T("邮箱收件代理池（网络异常时自动切换）"), ""),
                     Text("browser_registration_proxy", Loc.T("浏览器注册代理（主）"), "", ""),

@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import quote
 
 from curl_cffi import requests as curl_requests
+from . import ports
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_CFWORKER_HTML = load_native_module(
@@ -231,7 +232,7 @@ class CFWorkerMailboxClient:
         # curl_cffi types ``proxies`` as ``ProxySpec`` (a TypedDict), but accepts any
         # proxy mapping at runtime -- that is what every call site in this package
         # passes. ``Any`` records the actual contract instead of re-declaring it.
-        proxies: Any = {"http": self.proxy, "https": self.proxy} if self.proxy else None
+        proxies: Any = ports.mailbox_http_proxies(self.proxy)
         try:
             if method == "POST":
                 response = curl_requests.post(
@@ -268,8 +269,11 @@ class CFWorkerMailboxClient:
             request_headers["Content-Type"] = "application/json"
             data = json.dumps(json_body or {}).encode("utf-8")
         request = urllib.request.Request(url, data=data, headers=request_headers, method=method)
+        open_url = urllib.request.urlopen
+        if not ports.mailbox_proxy_enabled():
+            open_url = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with open_url(request, timeout=self.timeout) as response:
                 raw = response.read().decode("utf-8", "replace")
                 try:
                     data = json.loads(raw)

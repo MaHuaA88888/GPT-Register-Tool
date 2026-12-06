@@ -31,6 +31,20 @@ public sealed class SmsProviderDialogViewModelTests
 
         Assert.Equal(Localization.Loc.F("选择 {0} 号码", "SMSBower"), viewModel.Heading);
         Assert.Equal(Localization.Loc.F("当前平台余额：${0}", "12.34"), viewModel.BalanceText);
+        Assert.False(viewModel.HasNotice);
+    }
+
+    [Fact]
+    public void ConfigFallbackIsVisibleAndUnknownBalanceDoesNotPretendToBeZero()
+    {
+        var country = Country("38", ("0.054", SmsProviderPriceTier.UnknownCount));
+        var viewModel = new SmsProviderDialogViewModel(
+            "HeroSMS", "", new[] { country }, country, null, "getPrices:BAD_ACTION", "BAD_KEY");
+        Assert.Equal(Localization.Loc.T("当前平台余额：未获取"), viewModel.BalanceText);
+        Assert.True(viewModel.HasNotice);
+        Assert.Contains("getPrices:BAD_ACTION", viewModel.NoticeText);
+        Assert.Contains("BAD_KEY", viewModel.NoticeText);
+        Assert.True(viewModel.CanStart);
     }
 
     [Fact]

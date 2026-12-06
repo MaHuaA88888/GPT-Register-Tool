@@ -150,6 +150,7 @@ def test_preflight_command_reports_a_cloudflare_challenge(monkeypatch, capsys):
 
     monkeypatch.setattr(cli, "CFG", _config())
     with (
+        patch("sms_tool.commands.registration.ensure_batch_sentinel_readiness"),
         patch.object(cli, "_proxy_pool_values", return_value=pool),
         patch("sms_tool.registration.orchestrator.registration_network_preflight", side_effect=probe),
     ):

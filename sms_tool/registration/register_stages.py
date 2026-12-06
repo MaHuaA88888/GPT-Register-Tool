@@ -17,6 +17,7 @@ import logging
 from typing import TYPE_CHECKING, Any, Mapping
 
 from ..observability.operator_output import emit as _emit
+from ..transport.auth_state import TRANSACTION_ENUM_VALUES
 from . import reference_lane as _reference_lane
 from .retry_guard import DEAD_END_SIGNUP_ROUTED_TO_LOGIN
 
@@ -116,7 +117,15 @@ def user_register_passwordless(workflow) -> None:
         },
     }
     s.password_unknown = True
-    _emit(_LOGGER, "  Registration mode: passwordless_signup (HAR login_or_signup)")
+    # The local lane does not establish the server's signup/login arm. Use
+    # the existing redacted summary, without another request or raw state log.
+    signals = s.signup_dump.get("signals") or {}
+    server_mode = signals.get("client_auth_session.email_verification_mode")
+    _emit(
+        _LOGGER,
+        "  Registration flow: passwordless; server email_verification_mode=%s",
+        server_mode if isinstance(server_mode, str) and server_mode in TRANSACTION_ENUM_VALUES else "unknown",
+    )
 
 
 def abort_user_register_failure(workflow) -> None:

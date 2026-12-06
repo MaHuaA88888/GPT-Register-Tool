@@ -51,7 +51,7 @@ namespace SmsWorkbench.Interop
                         if (tier.ValueKind != JsonValueKind.Object) continue;
                         string price = Text(tier, "price");
                         if (price.Length == 0) continue;
-                        tiers.Add(new SmsProviderPriceTier(price, Int(tier, "count")));
+                        tiers.Add(new SmsProviderPriceTier(price, Int(tier, "count"), Text(tier, "provider_ids")));
                     }
                 }
                 // A country the vendor cannot serve for this service is not an
@@ -69,6 +69,12 @@ namespace SmsWorkbench.Interop
         {
             if (payload.ValueKind != JsonValueKind.Object || !IsOk(payload)) return "";
             return Text(payload, "balance");
+        }
+
+        public static string ParseError(JsonElement payload, string fallback)
+        {
+            string error = payload.ValueKind == JsonValueKind.Object ? Text(payload, "error") : "";
+            return string.IsNullOrWhiteSpace(error) ? fallback : SensitiveDataSanitizer.Redact(error);
         }
 
         private static bool IsOk(JsonElement payload)

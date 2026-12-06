@@ -324,7 +324,9 @@ class ProviderParityTests(unittest.TestCase):
         text = DIALOG.read_text(encoding="utf-8")
         code = strip_csharp_comments(text)
 
-        self.assertIn("catalogError = exc.Message;", code, "the catalog failure reason is no longer captured")
+        self.assertIn("catalogError = lookup.CatalogError;", code, "the catalog failure reason is no longer captured")
+        lookup = (REPO_ROOT / "SmsWorkbench" / "Services" / "SmsProviderOnlineLookup.cs").read_text(encoding="utf-8")
+        self.assertIn("catalogError = SensitiveDataSanitizer.Redact(exc.Message);", lookup)
         # 无路可退时，原因必须被**插值**进弹窗正文，而不是只写一句通用的「读取失败」。
         # 本地化后模板是 ``Loc.F("…{0}…", catalogError, section, section)``，
         # 所以钉模板 + 第一个实参，而不是钉插值后的字面量。

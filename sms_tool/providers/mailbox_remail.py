@@ -248,7 +248,7 @@ def _remail_request(method, path, *, auth=False, headers=None, secrets=(), proxy
     normalized_proxy = str(proxy or "").strip()
     # ``request_kwargs`` is splatted into requests/curl_cffi, which accept a plain
     # proxy mapping; the TypedDict annotation only exists on the callee side.
-    proxies: Any = {"http": normalized_proxy, "https": normalized_proxy} if normalized_proxy else None
+    proxies: Any = ports.mailbox_http_proxies(normalized_proxy)
     request_kwargs = {
         "headers": request_headers,
         "timeout": 30,

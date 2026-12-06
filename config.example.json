@@ -204,6 +204,7 @@
     }
   },
   "email_registration": {
+    "mailbox_proxy_enabled": true,
     "registration_mode": "passwordless",
     "token_file": "mailbox_tokens.txt",
     "auth_fingerprint": {

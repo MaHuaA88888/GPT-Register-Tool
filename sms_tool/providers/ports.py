@@ -16,7 +16,8 @@ provider imported without that wiring still behaves predictably:
   persistence half of a rotation, which would leave the pool file and the
   in-memory account disagreeing;
 * ``request`` resolves the shared retry transport on first use, because a vendor
-  adapter needs the policy but must not import ``http_client`` at module scope.
+  adapter needs the policy but must not import ``http_client`` at module scope;
+* ``emit`` sends diagnostic summaries through the shared sanitized output seam.
 
 The names are module-level callables rather than a class instance so a test can
 replace one with ``monkeypatch.setattr(ports, "apply_rotation", fake)`` -- the
@@ -58,6 +59,7 @@ def _unwired_apply_rotation(
 _apply_rotation: ApplyRotation = _unwired_apply_rotation
 _progress_dots: Callable[[], bool] = lambda: True
 _request: Callable[..., Any] | None = None
+_emit_output: Callable[..., None] | None = None
 _wired = False
 
 
@@ -69,13 +71,16 @@ def _ensure_wired() -> None:
     the remedy ``import_layer_ratchet`` names for a documented DI seam, and the
     edge is counted by ``delayed_import_ratchet`` instead.
     """
-    global _wired
-    if _wired:
+    global _wired, _emit_output
+    if _wired and _emit_output is not None:
         return
-    from ..observability.operator_output import progress_dots_enabled as dots
+    from ..observability.operator_output import progress_dots_enabled as dots, emit as output
     from ..mailbox.pool_writer import apply_rotation as rotate
 
-    install(apply_rotation_impl=rotate, progress_dots_impl=dots)
+    if not _wired:
+        install(apply_rotation_impl=rotate, progress_dots_impl=dots)
+    if _emit_output is None:
+        _emit_output = output
     _wired = True
 
 
@@ -95,6 +100,28 @@ def progress_dots_enabled() -> bool:
     """Whether the provider may write progress dots to stdout."""
     _ensure_wired()
     return _progress_dots()
+
+
+def mailbox_proxy_enabled() -> bool:
+    from ..config import current_config_data
+    from ..proxy.routing import mailbox_proxy_enabled as enabled
+
+    return enabled(current_config_data())
+
+
+def mailbox_http_proxies(proxy: str | None) -> dict[str, str] | None:
+    """Empty per-scheme values disable environment proxies in requests and curl."""
+    if not mailbox_proxy_enabled():
+        return {"http": "", "https": "", "all": ""}
+    value = str(proxy or "").strip()
+    return {"http": value, "https": value} if value else None
+
+
+def emit(*args: Any, **kwargs: Any) -> None:
+    """Report through the operator channel without importing it in a provider."""
+    _ensure_wired()
+    assert _emit_output is not None
+    _emit_output(*args, **kwargs)
 
 
 def request(*args: Any, **kwargs: Any) -> Any:
@@ -119,17 +146,20 @@ def install(
     apply_rotation_impl: ApplyRotation | None = None,
     progress_dots_impl: Callable[[], bool] | None = None,
     request_impl: Callable[..., Any] | None = None,
+    emit_impl: Callable[..., None] | None = None,
 ) -> None:
     """Install the application-side implementations.
 
     Called once from ``sms_tool/mailbox/router.py``. Keyword-only and partial on
     purpose: a test that needs only one port can install that one.
     """
-    global _apply_rotation, _progress_dots, _request, _wired
+    global _apply_rotation, _progress_dots, _request, _emit_output, _wired
     if apply_rotation_impl is not None:
         _apply_rotation = apply_rotation_impl
     if progress_dots_impl is not None:
         _progress_dots = progress_dots_impl
     if request_impl is not None:
         _request = request_impl
+    if emit_impl is not None:
+        _emit_output = emit_impl
     _wired = True

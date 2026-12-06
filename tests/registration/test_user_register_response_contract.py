@@ -332,6 +332,31 @@ def test_passwordless_lane_never_follows_a_continue_url():
     assert state.otp_issued_after == _AUTH_FLOW_STARTED - 5
 
 
+@pytest.mark.parametrize(
+    ("server_mode", "expected"),
+    [
+        ("passwordless_login", "passwordless_login"),
+        ("passwordless_signup", "passwordless_signup"),
+        (None, "unknown"),
+        ("private-server-value", "unknown"),
+    ],
+)
+def test_passwordless_log_reports_server_mode_without_assuming_signup(server_mode, expected, capsys):
+    state = _state(
+        registration_mode="passwordless",
+        signup_dump={"signals": {"client_auth_session.email_verification_mode": server_mode}},
+    )
+    w = _workflow(state)
+
+    w.user_register()
+
+    output = capsys.readouterr().out
+    assert f"Registration flow: passwordless; server email_verification_mode={expected}" in output
+    assert "Registration mode: passwordless_signup" not in output
+    assert "private-server-value" not in output
+    w._operations.request_with_retry.assert_not_called()
+
+
 def test_passwordless_lane_has_no_continue_url_to_follow_even_by_accident():
     """纵深防御：即使有人把 ``send_email_otp`` 改成无条件跟，也跟不动。
 

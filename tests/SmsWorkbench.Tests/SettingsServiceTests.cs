@@ -13,6 +13,38 @@ public sealed class SettingsServiceTests
         "http://third"
     };
     [Fact]
+    public void MailboxProxySwitchPersistsWithoutErasingProxyOrChangingRegistration()
+    {
+        using var fixture = new TemporaryDirectory();
+        File.WriteAllText(Path.Combine(fixture.Path, "config.json"), """
+            {
+              "mailbox_proxy": "http://mailbox.example:8080",
+              "proxy": { "registration": "http://registration.example:8080" }
+            }
+            """);
+        var service = new SettingsService(new TestApplicationPaths(fixture.Path));
+        IReadOnlyList<SettingsCategoryViewModel> categories = service.Load();
+        Assert.True(Field(categories, "mailbox_proxy_enabled").BooleanValue);
+        Field(categories, "mailbox_proxy_enabled").BooleanValue = false;
+
+        SettingsSaveResult result = service.Save(categories);
+
+        Assert.True(result.Ok, result.Error);
+        Assert.False(Field(service.Load(), "mailbox_proxy_enabled").BooleanValue);
+        Assert.Equal("", WorkbenchSettingsResolver.GetMailboxProxy(service));
+        Assert.Equal("http://registration.example:8080", WorkbenchSettingsResolver.GetRegistrationProxy(service));
+        Assert.Equal("http://mailbox.example:8080", service.GetString("mailbox_proxy"));
+        JsonObject saved = ConfigTestHelpers.ReadMergedConfig(fixture.Path);
+        Assert.False(saved["email_registration"]!["mailbox_proxy_enabled"]!.GetValue<bool>());
+        Assert.Equal("http://mailbox.example:8080", saved["proxy"]!["lanes"]!["mailbox"]!["pool"]![0]!.GetValue<string>());
+
+        categories = service.Load();
+        Field(categories, "mailbox_proxy_enabled").BooleanValue = true;
+        Assert.True(service.Save(categories).Ok);
+        Assert.Equal("http://mailbox.example:8080", WorkbenchSettingsResolver.GetMailboxProxy(service));
+    }
+
+    [Fact]
     public void SavePreservesUnknownFieldsOrdersProxyPoolAndReplacesAtomically()
     {
         using var fixture = new TemporaryDirectory();

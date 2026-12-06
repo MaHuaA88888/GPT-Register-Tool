@@ -32,6 +32,9 @@ namespace SmsWorkbench.Services
 
         public static string GetMailboxProxy(ISettingsService settings)
         {
+            if (bool.TryParse(settings.GetString("email_registration.mailbox_proxy_enabled", "true"), out bool enabled)
+                && !enabled)
+                return "";
             return BackendJson.FirstNonEmpty(
                 settings.GetString("mailbox_proxy"),
                 settings.GetString("email_registration.mailbox_proxy"),

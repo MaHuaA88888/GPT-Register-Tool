@@ -434,60 +434,35 @@ Python 后端，协议细节全在 `sms_tool/`（`phone/nexsms.py`）里 ⇒ 命
 这种插值字符串编译后**字面量被拆开**，也要按片段扫。判据仍是**成组**：本次删的（须 absent）
 + 本次加的（须 present）+ 没动过的对照（须 present，否则是扫描器坏了）。
 
-## 15. 换了接码供应商之后，桌面端「一键接码」报「暂无号码」或 `getPricesV3` 404
+## 15. 接码窗口只剩「国家 38」、库存未查询，余额显示未获取
 
-**症状**（两种，都不抛异常到操作员面前，所以特别容易误判）：
+这是在线国家/价格目录加载失败后的配置回退：只显示当前供应商已保存的国家编号和价格，
+不代表平台只提供一个国家，也不代表余额为零。HeroSMS 的公开 `getCountries` 接口中，
+编号 `38` 为 Ghana / 加纳；名称和可用国家仍以供应商实时返回为准。
 
-- `grizzly`：弹窗说「Grizzly SMS 当前没有可用的 OpenAI 号码」—— 而它实际有 9310 个；
-- `herosms`：弹窗说「HeroSMS 加载失败 … 404 (Not Found)」—— 而它只是不认 `getPricesV3`。
+目录和余额的读取由 `sms_tool/providers/sms_vendor_api.py` 统一实现。
+HeroSMS 的 `getPrices` 数据按 `country → service → {cost, count}` 嵌套；
+SMSBower 的 V3 还可能有 `provider_id → {price, count}` 一层。
+读取器现在保留目标服务的各档价格、库存和供应商编号；V3 不支持（404/405/BAD_ACTION）时
+回退 `getPrices`。BAD_KEY、NO_KEY、HTTP 401/403/429 会明确报告，不当成空目录。
 
-**根因**（两个独立缺陷，都在 `SmsProviderCatalogClient`）：
+桌面通过 `SmsProviderOnlineLookup` 分别读取目录和余额，目录失败仍会尝试查余额。
+如果目录读不到但有已保存的国家/价格，窗口显示回退说明和失败原因；这些配置值不会回写成
+「已查询」的价格或库存。余额读取失败也显示独立原因。修正后关闭并重新打开接码窗口重试。
 
-1. **价格解析只认一种嵌套形态。** 旧代码把 `country → service` 的**子节点**当成 offer，于是：
+- `BAD_KEY` / `NO_KEY`：检查「接码供应商」中当前平台的 API Key，不能混用其他平台的 Key。
+- `http_401` / `http_403`：检查对应平台 API 权限、接口地址及网络访问。
+- `http_429`：按平台要求等待后再试。
+- `transport:…`：平台请求连接失败；检查访问该平台 API 的网络。
+- `getPrices…:invalid_response`：接口返回了不支持的内容；检查是否把网站首页填成了 API 地址。
 
-   | 供应商 | `getPricesV3` | 层级 | 价格字段 |
-   | --- | --- | --- | --- |
-   | `smsbower` | ✅ | `country → service → provider_id → {…}` | `price` |
-   | `herosms` | **404**（只有 `getPrices`） | `country → service → {…}` | **`cost`** |
-   | `grizzly` | ✅ | `country → service → {…}` | `price` |
+HeroSMS 的 SMS-Activate 兼容接口为 `https://hero-sms.com/stubs/handler_api.php`。
+官方说明：[API](https://hero-sms.com/api)、[OpenAPI](https://hero-sms.com/docs/v1/openapi.json?locale=en)。
+目录读取使用供应商自己的连接会话，不通过注册代理预检；注册预检通过不能证明平台 API 可达。
 
-   后两家的 `service` 节点**自己就带价格**，被读成「子节点里没有价格」⇒ 国家全部被丢弃
-   ⇒ `countries.Count == 0` ⇒ 「暂无号码」。**没有任何异常**，所以只看日志是查不出来的。
-
-2. **`getPricesV3` 在 sms-activate 家族内部也不通用** —— `herosms` 对它回 404，
-   只认旧版 `getPrices`。旧代码只打 V3，于是 404 被 `EnsureSuccessStatusCode()` 抛成
-   `HttpRequestException`。
-
-**现在的行为**（2026-09-23 起）：
-
-- `LoadPricesAsync` 先打 `getPricesV3`，**只有**在它 404 / 响应体不是 JSON 时才回退到 `getPrices`
-  （`TheLegacyActionIsNotRequestedWhenV3Answers` 钉住「V3 成功时不多打一次」）；两个都失败时
-  异常消息**同时带上两次尝试的原因**，好让操作者能区分「厂商挂了」和「我们问错了接口」。
-- `ParseOffers` 从**载荷**判形态（先看 `service` 节点自己有没有价格，再看子节点），
-  `TryReadPrice` 依次试 `price` / `cost`。**不按供应商分表**：表会静默过期，而它过期时的
-  表现恰恰就是「看着正常、报告没有号码」。
-- 🔴 **在线目录降级为「增强项」，不再是前置条件。** 任何读取失败（403 / 404 / 形态不符 /
-  返回零个国家）都回退到配置里已存的 `<section>.country` 与 `.target_price`。理由：目录读不到
-  说明不了这家厂商能不能租，而 Python 后端读的**就是这两个配置键**，所以配置值正是真正会被
-  用来下单的值。
-  **失败原因必须说出来** —— 静默回退会让一份陈旧配置看起来像刚刚核验过。2026-09-23 起分成两处，
-  各自面向正确的读者：**配置里也没有国家/档位**（无路可退）⇒ 弹窗正文，原因**插值进去**；
-  **有配置可回退**（正常情形）⇒ 日志（`logger?.Warning("... catalog unavailable ({Error}) ...")`），
-  因为这不是需要操作者处理的错误，不该拦着弹窗让人先点掉一个提示。
-
-**为什么在线目录失败不该致命**：它失败的原因与「能否租号」无关 —— `herosms` 是 404、
-厂商可能短暂宕机、代理可能在做过滤。把它当前置条件，等于让任何一个偶发故障都升级成
-「这家供应商完全不可用」。
-
-**回归守卫**（`tests/SmsWorkbench.Tests/SmsVendorPayloadMapperTests.cs`，用假 `HttpMessageHandler`
-做**真行为**测试而不是源码守卫）：
-
-- 三种形态各一条（`NestedShapeKeepsEveryProviderAsItsOwnOffer` / `FlatShapeWithPriceFieldIsRead` /
-  `FlatShapeWithCostFieldIsRead`），载荷是**真实响应的逐字前缀**（数字裁剪过，形态与字段名未动）；
-- `ThePriceActionFallsBackToTheLegacyOneWhenV3IsMissing` / `TheLegacyActionIsNotRequestedWhenV3Answers` /
-  `FailingBothActionsNamesBothInTheError`；
-- ⚠️ 假 handler **按 `action=` 解析**而不是 `Contains`：`action=getPrices` 是
-  `action=getPricesV3` 的**前缀**，用子串匹配的话无论回退有没有发生都会通过。
+回归检查覆盖嵌套价格、V3 回退、服务过滤、供应商编号、余额独立查询、错误提示和取消行为：
+`tests/workbench/test_sms_vendor_api.py`、`SmsProviderOnlineLookupTests.cs`、
+`SmsVendorPayloadMapperTests.cs`、`SmsProviderDialogViewModelTests.cs`。
 
 
 ## 16. 切过接码供应商之后，另外几家报 `401 (Unauthorized)` / `NOKEY`

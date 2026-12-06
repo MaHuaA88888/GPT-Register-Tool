@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .helpers import safe_print, read_email_file, unique_emails
+from .single_sms_input import load_single_sms_input, request_single_sms_email_otp
 from ..kernel.sanitizer import account_reference, sanitize_text
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,8 @@ def _emit_one_click_event(
     account_terminal: bool = False,
     batch_terminal: bool = False,
     failure_class: str = "",
-) -> None:
+    input_timeout_seconds: int = 0,
+) -> bool:
     """Publish desktop-only one-click progress without changing CLI output."""
     try:
         from ..desktop.ipc import emit_event
@@ -53,10 +55,12 @@ def _emit_one_click_event(
         }
         if failure_class:
             payload["failure_class"] = str(failure_class)[:80]
-        emit_event(payload)
+        if input_timeout_seconds:
+            payload["input_timeout_seconds"] = input_timeout_seconds
+        return bool(emit_event(payload))
     except (OSError, RuntimeError, TypeError, ValueError):
         # Progress is observational and must never change the OAuth outcome.
-        return
+        return False
 
 
 def _result_persisted(result: dict[str, Any]) -> bool:
@@ -80,10 +84,30 @@ def one_click_sms(args: Any, ctx: OneClickCommandContext) -> None:
     """Refresh selected account(s) through Codex OAuth and phone SMS, then store RT."""
     from ..codex.oauth import refresh_codex_oauth_session
     from ..phone.reuse import create_phone_pool, print_phone_pool_status
-    from ..session.refresh import load_seed_session
+    from ..session.refresh import load_seed_session, new_session_path
 
-    emails = read_email_file(args.email_file)
-    if args.email:
+    single_input = None
+    single_path = getattr(args, "single_sms_file", None)
+    if getattr(args, "single_sms_email_otp_stdin", False) and not single_path:
+        safe_print("[Error] 手动输入邮箱验证码仅适用于单次接码。")
+        raise SystemExit(2)
+    if single_path:
+        if any(
+            getattr(args, key, None)
+            for key in ("email", "email_file", "session_file", "chatai_mailbox_file", "mailbox_file")
+        ):
+            safe_print("[Error] 单次接码不能同时指定账号列表、会话或邮箱凭据文件。")
+            raise SystemExit(2)
+        try:
+            single_input = load_single_sms_input(single_path)
+        except OSError:
+            safe_print("[Error] 无法读取单次接码输入文件。")
+            raise SystemExit(2) from None
+        except ValueError as exc:
+            safe_print(f"[Error] {exc}")
+            raise SystemExit(2) from None
+    emails = [single_input["email"]] if single_input else read_email_file(args.email_file)
+    if args.email and not single_input:
         emails = [(args.email or "").strip()]
     if not emails and args.session_file:
         seed, _ = load_seed_session(session_file=args.session_file)
@@ -143,31 +167,55 @@ def one_click_sms(args: Any, ctx: OneClickCommandContext) -> None:
                 batch_id=batch_id,
                 stage=stage,
                 email=email,
-                detail="读取账号会话",
+                detail="读取输入账号" if single_input else "读取账号会话",
             )
-            data, json_path = load_seed_session(
-                email=email,
-                session_file=args.session_file if len(emails) == 1 else "",
-            )
+            if single_input:
+                data = dict(single_input)
+                json_path = new_session_path(data)
+            else:
+                data, json_path = load_seed_session(
+                    email=email,
+                    session_file=args.session_file if len(emails) == 1 else "",
+                )
             data.setdefault("email", email)
             mailbox = explicit_mailboxes.get(email.strip().lower())
             if mailbox is not None:
                 data["mailbox"] = ctx.mailbox_snapshot(mailbox)
+
+            def manual_email_otp():
+                return request_single_sms_email_otp(
+                    lambda request_id, seconds: _emit_one_click_event(
+                        run_id=request_id,
+                        batch_id=batch_id,
+                        stage="email_otp_input",
+                        status="waiting",
+                        email=email,
+                        detail="等待手动输入邮箱验证码",
+                        input_timeout_seconds=seconds,
+                    )
+                )
+
             stage = "oauth_refresh"
             _emit_one_click_event(
                 run_id=account_run_id,
                 batch_id=batch_id,
                 stage=stage,
                 email=email,
-                detail="执行 OAuth 与邮箱验证码流程",
+                detail="建立 OAuth 授权会话，按服务端要求登录与验证" if single_input else "执行 OAuth 与邮箱验证码流程",
             )
             result = refresh_codex_oauth_session(
                 data,
                 json_path=json_path,
                 proxy=args.proxy,
                 timeout=args.refresh_timeout,
-                force_email_otp_login=True,
+                force_email_otp_login=not bool(single_input),
                 phone_pool=phone_pool,
+                **({"password_login_only": True} if single_input else {}),
+                **(
+                    {"email_otp_input": manual_email_otp}
+                    if single_input and getattr(args, "single_sms_email_otp_stdin", False)
+                    else {}
+                ),
             )
             if not isinstance(result, dict):
                 raise TypeError("unexpected OAuth result")
@@ -221,10 +269,16 @@ def one_click_sms(args: Any, ctx: OneClickCommandContext) -> None:
             result["batch_status"] = "failed"
             error = sanitize_text(result.get("error") or "unknown")[:160]
             result["error"] = error
-            safe_print(f"[FAIL] {email}: {error}")
-            logger.warning("one-click SMS %s failed: %s", account_reference(email), error)
+            detail = error
+            if single_input and result.get("message"):
+                detail += " · " + sanitize_text(str(result["message"]))[:180]
+            safe_print(f"[FAIL] {email}: {detail}")
+            logger.warning("one-click SMS %s failed: %s", account_reference(email), detail)
             try:
-                result["persistence"] = ctx.persist_failure(data, json_path, email, result)
+                # A mistyped manual password/secret must never replace the saved
+                # account credentials. Only successful login saves the supplied pair.
+                failure_data, failure_path = load_seed_session(email=email) if single_input else (data, json_path)
+                result["persistence"] = ctx.persist_failure(failure_data, failure_path, email, result)
                 persisted = bool(result["persistence"].get("persisted"))
             except Exception:
                 fatal = True
@@ -237,7 +291,7 @@ def one_click_sms(args: Any, ctx: OneClickCommandContext) -> None:
                 stage="failed",
                 status="failed",
                 email=email,
-                detail=error,
+                detail=detail,
                 account_terminal=True,
                 failure_class="persistence" if fatal else str(result.get("failure_class") or "unknown"),
             )

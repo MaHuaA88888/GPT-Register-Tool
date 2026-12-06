@@ -572,7 +572,10 @@ def test_summary_facts_are_pinned():
         # ordered_pairs 128 -> 126 (-2), mutual_pairs 10 -> 7 (-3, breaking
         # `sms_tool <-> payment`, `proxy <-> transport`, `desktop <-> registration`),
         # minority_edges 22 -> 19 (-3), delayed_cross_dir_edges=302 unchanged.
-        "total_module_edges": 579,
+        # 2026-12-06 (mailbox direct mode): +1 mailbox -> providers edge.
+        # The Graph read adapter uses the shared proxy port to suppress inherited
+        # environment proxies, with the same policy as the other mailbox clients.
+        "total_module_edges": 580,
         "ordered_pairs": 126,
         "mutual_pairs": 7,
         "minority_edges": 19,
@@ -718,7 +721,10 @@ def test_summary_facts_are_pinned():
         # module-scope `..kernel` import would grow the frozen
         # `importers -> sms_tool/kernel` and `providers -> sms_tool/kernel` pairs,
         # which is the remedy this ratchet's own failure text names.
-        "delayed_cross_dir_edges": 305,
+        # 2026-12-06 (mailbox direct mode): +3 deferred imports. The proxy port
+        # reads scoped config and the routing policy; resolve_mailbox_proxy also
+        # consults that policy. Reasons are recorded in delayed_import_reasons.json.
+        "delayed_cross_dir_edges": 308,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the

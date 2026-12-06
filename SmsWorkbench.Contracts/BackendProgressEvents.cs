@@ -25,7 +25,8 @@ namespace SmsWorkbench
         string BatchId = "",
         string Operation = "",
         string CommandId = "",
-        string FailureClass = "");
+        string FailureClass = "",
+        int InputTimeoutSeconds = 0);
 
     public static class BackendProgressEventParser
     {
@@ -73,7 +74,8 @@ namespace SmsWorkbench
                     Text(payload, "batch_id"),
                     Text(payload, "operation"),
                     First(Text(root, "command_id"), Text(payload, "command_id")),
-                    Text(payload, "failure_class"));
+                    Text(payload, "failure_class"),
+                    Number(payload, "input_timeout_seconds"));
                 return true;
             }
             catch (JsonException)

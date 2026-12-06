@@ -132,9 +132,8 @@ namespace SmsWorkbench.Services
             string fromDb = await FindMailboxLineFromBackendAsync(desktopRead, row, onlyDigits, log, ct).ConfigureAwait(true);
             if (fromDb.Length > 0) return fromDb;
 
-            string email = (row.Identifier ?? "").Trim();
+            string email = MailboxPoolFileStore.NormalizeEmailKey(row.Identifier);
             if (email.Length == 0) return "";
-            var candidateEmails = new List<string> { email };
 
             var paths = new List<string> { row.SourcePath, chataiPath, tokenFilePath };
             foreach (string path in paths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -143,10 +142,8 @@ namespace SmsWorkbench.Services
                 foreach (string raw in File.ReadAllLines(path, Encoding.UTF8))
                 {
                     string value = raw.Trim().TrimStart('\ufeff');
-                    bool matched = candidateEmails.Any(candidate =>
-                        value.StartsWith("gmail://" + candidate, StringComparison.OrdinalIgnoreCase)
-                        || value.StartsWith(candidate + "----", StringComparison.OrdinalIgnoreCase)
-                        || value.StartsWith(candidate + "---", StringComparison.OrdinalIgnoreCase));
+                    bool matched = MailboxPoolFileStore.NormalizeEmailKey(
+                        MailboxPoolFileStore.EmailForLine(value)) == email;
                     if (matched && BackendCommandPlanner.MailboxArgumentForLine(value).Length > 0)
                     {
                         return value;
@@ -170,6 +167,10 @@ namespace SmsWorkbench.Services
                     .ReadMailboxLineAsync(onlyDigits(row.RawLine), row.Identifier, ct)
                     .ConfigureAwait(true);
                 return (line ?? "").Trim();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {

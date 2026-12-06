@@ -74,6 +74,7 @@
     "email",
     "gmail",
     "graph_messages_url",
+    "mailbox_proxy_enabled",
     "oauth_client_id",
     "oauth_scope",
     "oauth_token_url",

@@ -37,7 +37,7 @@ def ms_oauth_refresh(mailbox, cfg, proxy=None, scope_override=None):
     }
     # curl_cffi types ``proxies`` as ``ProxySpec`` (a TypedDict) while accepting any
     # proxy mapping at runtime, which is what every call site in this package passes.
-    proxies: Any = {"http": proxy, "https": proxy} if proxy else None
+    proxies: Any = ports.mailbox_http_proxies(proxy)
     r = curl_requests.post(token_url, data=data, proxies=proxies, impersonate="chrome124", timeout=30)
     try:
         body = r.json()

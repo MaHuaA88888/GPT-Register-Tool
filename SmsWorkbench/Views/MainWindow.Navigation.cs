@@ -15,6 +15,7 @@ namespace SmsWorkbench.Views
         {
             ["register"] = OneClickRegister,
             ["sms"] = OneClickSms,
+            ["singlesms"] = SingleSms,
             ["scan"] = OneClickScan,
             ["promotion"] = CheckPromotion,
             // 支付资格 (2026-10-26): batch checkout-capability probe. Keyed on the

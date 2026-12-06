@@ -426,6 +426,15 @@ def _normalize_mailbox_proxy_raw(value: Any) -> str:
     return proxy
 
 
+def mailbox_proxy_enabled(config: Mapping[str, Any] | None) -> bool:
+    """An explicit off switch takes precedence over every mailbox proxy source."""
+    cfg = config if isinstance(config, Mapping) else {}
+    value = _section(cfg, "email_registration").get("mailbox_proxy_enabled", True)
+    if isinstance(value, str):
+        return value.strip().lower() not in {"0", "false", "no", "off"}
+    return value is not False
+
+
 def legacy_mailbox_proxy_candidates(
     config: Mapping[str, Any] | None,
     *,
@@ -433,6 +442,8 @@ def legacy_mailbox_proxy_candidates(
 ) -> list[str]:
     """Resolve legacy mailbox proxy candidates from a config mapping."""
     cfg = config if isinstance(config, Mapping) else {}
+    if not mailbox_proxy_enabled(cfg):
+        return [""]
     email_cfg = _section(cfg, "email_registration")
     proxy_cfg = _section(cfg, "proxy")
     remail_cfg = _section(email_cfg, "remail")

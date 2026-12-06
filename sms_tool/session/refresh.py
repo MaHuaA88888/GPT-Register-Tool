@@ -183,7 +183,7 @@ def _merge_refreshed_session(data, target_email, auth_session, access_token, oau
 
 def save_refreshed(refreshed, json_path):
     if not json_path:
-        json_path = _new_session_path(refreshed)
+        json_path = new_session_path(refreshed)
     Path(json_path).parent.mkdir(parents=True, exist_ok=True)
     Path(json_path).write_text(json.dumps(refreshed, ensure_ascii=False, indent=2), encoding="utf-8")
     upsert_account(refreshed, json_path=json_path)
@@ -446,7 +446,8 @@ _save_refreshed = save_refreshed
 _session_token = session_token
 
 
-def _new_session_path(data):
+def new_session_path(data):
+    """Choose the canonical output path for a newly supplied account session."""
     directory = output_dir(CFG)
     email = (data.get("email") or "unknown").replace("+", "")
     safe_email = re.sub(r"[^a-zA-Z0-9_.@-]+", "_", email)

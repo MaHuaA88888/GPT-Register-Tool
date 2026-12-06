@@ -26,7 +26,7 @@ public sealed class SmsVendorPayloadMapperTests
             {"ok": true, "provider": "smsbower",
              "countries": [
                {"id": "38", "name": "Indonesia", "name_zh": "印度尼西亚",
-                "tiers": [{"price": "0.25", "count": 42}, {"price": "0.30", "count": 0}]},
+                "tiers": [{"price": "0.25", "count": 42, "provider_ids": "17"}, {"price": "0.30", "count": 0}]},
                {"id": "16", "name": "", "name_zh": "", "tiers": [{"price": "0.10", "count": 7}]}
              ]}
             """;
@@ -39,6 +39,7 @@ public sealed class SmsVendorPayloadMapperTests
         Assert.Equal("印度尼西亚", countries[0].ChineseName);
         Assert.Equal(new[] { "0.25", "0.30" }, countries[0].Tiers.Select(tier => tier.Price));
         Assert.Equal(new[] { 42, 0 }, countries[0].Tiers.Select(tier => tier.Count));
+        Assert.Equal("17", countries[0].Tiers[0].ProviderIds);
         // An empty vendor name falls back to the id, never to an empty label.
         Assert.Equal("16", countries[1].EnglishName);
     }

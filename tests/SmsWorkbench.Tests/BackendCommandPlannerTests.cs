@@ -156,6 +156,34 @@ public sealed class BackendCommandPlannerTests
     // ── One-click SMS ───────────────────────────────────────────────────
 
     [Fact]
+    public void CreateSingleSms_UsesTemporaryCredentialsWithoutAnAccountSelection()
+    {
+        const string input = "user@example.test---demo-password----demo-totp";
+        var first = BackendCommandPlanner.CreateSingleSms(input, Array.Empty<string>(), "herosms");
+        var second = BackendCommandPlanner.CreateSingleSms(input, Array.Empty<string>(), "herosms");
+        try
+        {
+            Assert.Equal("单次接码", first.TaskName);
+            Assert.Contains("--one-click-sms", first.Arguments);
+            Assert.Contains("--single-sms-file", first.Arguments);
+            Assert.Contains("--single-sms-email-otp-stdin", first.Arguments);
+            Assert.Contains("herosms", first.Arguments);
+            Assert.DoesNotContain("--email", first.Arguments);
+            Assert.DoesNotContain("--mailbox-file", first.Arguments);
+            Assert.DoesNotContain("--session-file", first.Arguments);
+            Assert.DoesNotContain(first.Arguments, value => value.Contains("demo-password", StringComparison.Ordinal));
+            string path = Assert.Single(first.TempFiles);
+            Assert.Contains(path, first.Arguments);
+            Assert.Equal(input, File.ReadAllText(path));
+            Assert.NotEqual(path, Assert.Single(second.TempFiles));
+        }
+        finally
+        {
+            foreach (string path in first.TempFiles.Concat(second.TempFiles)) File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void CreateOneClickSms_SingleEmail_UsesInlineArgs()
     {
         var plan = BackendCommandPlanner.CreateOneClickSms(

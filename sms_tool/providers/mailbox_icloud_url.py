@@ -36,9 +36,11 @@ from ..mailbox.quarantine import (
     record_mailbox_endpoint_unavailable,
 )
 from .mailbox_graph import MailboxAuthInvalidError
+from . import ports
 
 
 PROVIDER = "icloud_url"
+_REQUEST_TIMEOUT_SECONDS = 35
 _VOID_HTML_TAGS = {
     "area",
     "base",
@@ -235,7 +237,10 @@ def _fetch_icloud_url_page(mailbox, *, limit: int, proxy: str | None) -> tuple[s
     if not email or not _valid_mailbox_url(url):
         raise RuntimeError("invalid iCloud OTP URL mailbox")
 
-    page_url = _with_message_limit(url, limit)
+    # icloud-mail validates query keys; the legacy HTML listing's `n` is invalid
+    # for its OTP API. Preserve the supplied token and filters, including their
+    # encoding, before either the Python or optional native HTML URL rewriter.
+    page_url = url if urlsplit(url).path.rstrip("/").endswith("/api/v1/otp") else _with_message_limit(url, limit)
     page = _request(page_url, proxy=proxy)
     if page.status_code in {404, 410}:
         record_mailbox_endpoint_unavailable(mailbox)
@@ -281,7 +286,7 @@ def _fetch_icloud_url_page(mailbox, *, limit: int, proxy: str | None) -> tuple[s
 def _request(url: str, *, proxy: str | None = None, headers: dict[str, str] | None = None):
     # ``ProxySpec`` is a TypedDict; a plain mapping is what every call site passes
     # and what curl_cffi accepts at runtime.
-    proxies: Any = {"http": proxy, "https": proxy} if proxy else None
+    proxies: Any = ports.mailbox_http_proxies(proxy)
     merged_headers = dict(_NO_CACHE_HEADERS)
     if headers:
         merged_headers.update(headers)
@@ -291,11 +296,15 @@ def _request(url: str, *, proxy: str | None = None, headers: dict[str, str] | No
             headers=merged_headers,
             proxies=proxies,
             impersonate="chrome124",
-            timeout=35,
+            timeout=_REQUEST_TIMEOUT_SECONDS,
         )
     except Exception as exc:
         # The URL contains mailbox credentials, so never include it in diagnostics.
-        raise RuntimeError(f"iCloud OTP URL request failed: {type(exc).__name__}") from None
+        explicit_proxy = "yes" if any((proxies or {}).values()) else "no"
+        raise RuntimeError(
+            f"iCloud OTP URL request failed: {type(exc).__name__} "
+            f"(request_timeout={_REQUEST_TIMEOUT_SECONDS}s, explicit_proxy={explicit_proxy})"
+        ) from None
 
 
 def _valid_mailbox_url(value: Any) -> bool:

@@ -116,57 +116,25 @@ namespace SmsWorkbench.Dialogs
             // the config changed mid-dialog.
             SmsProviderCountryChoice? savedChoice = ReadSavedSmsProviderChoice(section);
 
-            string endpoint = BackendJson.FirstNonEmpty(settings.GetString(section + ".endpoint"), provider.DefaultEndpoint);
             string service = BackendJson.FirstNonEmpty(
                 settings.GetString(section + ".service"), SmsProviderCatalog.OpenAiService);
 
-            // The online read, whichever family this provider speaks. One block
-            // rather than one per family: the two differ only in which reader is
-            // called, and duplicating the wait-cursor / error-capture / fallback
-            // handling per family is how the two would drift out of step.
-            IReadOnlyList<SmsProviderCountryChoice>? online = null;
-            string balance = "--";
-            string catalogError = "";
+            SmsProviderOnlineResult lookup;
             try
             {
                 System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
-                // P7-B: the vendor read happens in ``sms_tool`` and arrives over the
-                // resident channel, so the desktop no longer owns a second copy of
-                // either wire format (and no longer needs its own egress for this).
-                online = SmsVendorPayloadMapper.ParseCatalog(
-                    await smsRead.ReadProviderCatalogAsync(provider.Key, service, ct).ConfigureAwait(true));
-
-                if (online.Count == 0)
-                {
-                    catalogError = Loc.T("在线目录没有返回任何可用国家");
-                    online = null;
-                }
-                else
-                {
-                    try
-                    {
-                        balance = SmsVendorPayloadMapper.ParseBalance(
-                            await smsRead.ReadProviderBalanceAsync(provider.Key, service, ct).ConfigureAwait(true));
-                        if (balance.Length == 0) balance = "--";
-                    }
-                    catch (Exception balanceError)
-                    {
-                        // A balance that cannot be read is not a failed catalog:
-                        // the operator can still rent, they just cannot see what
-                        // they have left. Logged, and the header keeps its "--".
-                        logger?.Warning(balanceError, "Failed to load {Provider} balance", provider.Label);
-                    }
-                }
-            }
-            catch (Exception exc)
-            {
-                logger?.Error(exc, "Failed to load {Provider} OpenAI catalog", provider.Label);
-                catalogError = exc.Message;
+                lookup = await SmsProviderOnlineLookup.ReadAsync(
+                    token => smsRead.ReadProviderCatalogAsync(provider.Key, service, token),
+                    token => smsRead.ReadProviderBalanceAsync(provider.Key, service, token), ct).ConfigureAwait(true);
             }
             finally
             {
                 System.Windows.Input.Mouse.OverrideCursor = null;
             }
+            IReadOnlyList<SmsProviderCountryChoice>? online = lookup.Countries;
+            string catalogError = lookup.CatalogError;
+            if (!string.IsNullOrWhiteSpace(lookup.BalanceError))
+                logger?.Warning("{Provider} balance unavailable ({Error})", provider.Label, lookup.BalanceError);
 
             IReadOnlyList<SmsProviderCountryChoice> countries;
             bool fromCatalog = online is not null;
@@ -184,7 +152,7 @@ namespace SmsWorkbench.Dialogs
                 // -- and the backend reads the same two config keys anyway, so
                 // the config values are exactly what a rental would use.
                 //
-                // The failure is still surfaced, by `ShowThemedInfoDialog` below.
+                // The dialog labels these choices as saved configuration and shows the failure.
                 // Falling back silently would let a stale config look freshly
                 // verified.
                 countries = new[] { savedChoice };
@@ -199,8 +167,8 @@ namespace SmsWorkbench.Dialogs
 
             if (!fromCatalog && !string.IsNullOrWhiteSpace(catalogError))
             {
-                // Non-fatal, so it is reported rather than shown as a dialog that
-                // has to be dismissed before the dropdown can be used.
+                // Also retain the diagnostic in the log. The picker shows it inline
+                // so the configured fallback is never mistaken for a live catalog.
                 logger?.Warning(
                     "{Provider} catalog unavailable ({Error}); falling back to the configured country and tier",
                     provider.Label, catalogError);
@@ -217,10 +185,12 @@ namespace SmsWorkbench.Dialogs
 
             var viewModel = new SmsProviderDialogViewModel(
                 provider.Label,
-                balance,
+                lookup.Balance,
                 countries,
                 selectedCountry,
-                selectedTier);
+                selectedTier,
+                catalogError,
+                lookup.BalanceError);
             var dialog = new SmsProviderDialog(owner, viewModel);
             if (dialog.ShowDialog() != true
                 || viewModel.ChosenCountry is not { } chosenCountry

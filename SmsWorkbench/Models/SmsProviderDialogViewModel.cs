@@ -20,11 +20,19 @@ namespace SmsWorkbench.Models
             string balance,
             IReadOnlyList<SmsProviderCountryChoice> countries,
             SmsProviderCountryChoice selectedCountry,
-            SmsProviderPriceTier? selectedTier)
+            SmsProviderPriceTier? selectedTier,
+            string catalogError = "",
+            string balanceError = "")
         {
             Countries = countries;
             Heading = Loc.F("选择 {0} 号码", providerLabel);
-            BalanceText = Loc.F("当前平台余额：${0}", balance);
+            BalanceText = string.IsNullOrWhiteSpace(balance) || balance == "--"
+                ? Loc.T("当前平台余额：未获取") : Loc.F("当前平台余额：${0}", balance);
+            NoticeText = string.Join(Environment.NewLine, new[]
+            {
+                string.IsNullOrWhiteSpace(catalogError) ? "" : Loc.F("在线国家和价格读取失败，当前显示已保存配置（库存未查询）：{0}", catalogError),
+                string.IsNullOrWhiteSpace(balanceError) ? "" : Loc.F("余额读取失败：{0}", balanceError),
+            }.Where(text => text.Length > 0));
             this.selectedCountry = selectedCountry;
             this.selectedTier = selectedTier ?? selectedCountry.Tiers.FirstOrDefault();
         }
@@ -32,6 +40,10 @@ namespace SmsWorkbench.Models
         public string Heading { get; }
 
         public string BalanceText { get; }
+
+        public string NoticeText { get; }
+
+        public bool HasNotice => NoticeText.Length > 0;
 
         public IReadOnlyList<SmsProviderCountryChoice> Countries { get; }
 

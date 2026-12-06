@@ -33,21 +33,30 @@ API key outside source control (``SMAILR_API_KEY`` is preferred)::
 from __future__ import annotations
 
 import time
+import html
+import logging
+import re
 import urllib.parse
 import urllib.error
 import urllib.request
+from collections import Counter
+from email.utils import getaddresses
+from types import SimpleNamespace
 from typing import Any
 
 from curl_cffi import requests as curl_requests
 
 from ..proxy.entry import normalize_proxy_url, redact_proxy_text as _redact_proxy_text
 from ..kernel.timeouts import DEFAULT_TIMEOUT
+from .ports import emit, mailbox_http_proxies
 
 
 DEFAULT_BASE_URL = "https://smailr.com"
 DEFAULT_RETRY_ATTEMPTS = 3
 DEFAULT_RETRY_BACKOFF_SECONDS = 1.0
 _RETRYABLE_CONNECT_ERROR_CODES = frozenset({5, 6, 7, 35})
+_LOGGER = logging.getLogger(__name__)
+_BODY_FIELDS = ("body_text", "bodyText", "text", "body_html", "bodyHtml", "html", "body", "content")
 
 
 def _normalize_base_url(value: str) -> str:
@@ -102,7 +111,6 @@ class SmailrClient:
         self.base_url = _normalize_base_url(base_url)
         self.timeout = max(1, int(timeout or DEFAULT_TIMEOUT))
         self.proxy = normalize_proxy_url(proxy or "")
-        self._proxies = {"http": self.proxy, "https": self.proxy} if self.proxy else None
         self.retry_attempts = max(1, int(retry_attempts or DEFAULT_RETRY_ATTEMPTS))
         self.retry_backoff_seconds = max(0.0, float(retry_backoff_seconds))
 
@@ -122,8 +130,9 @@ class SmailrClient:
             "timeout": self.timeout,
             "impersonate": "chrome124",
         }
-        if self._proxies:
-            kwargs["proxies"] = self._proxies
+        proxies = mailbox_http_proxies(self.proxy)
+        if proxies:
+            kwargs["proxies"] = proxies
         if json_body is not None:
             kwargs["json"] = json_body
         for attempt in range(self.retry_attempts):
@@ -185,20 +194,23 @@ class SmailrClient:
 
     def list_mails(self, mailbox_id: str, folder: str = "INBOX", page: int = 1, per_page: int = 25) -> list[dict]:
         params = urllib.parse.urlencode({"folder": folder, "page": int(page), "per_page": int(per_page)})
-        data = _unwrap_data(self._request("GET", f"/api/v1/mailboxes/{mailbox_id}/mails?{params}") or [])
-        _raw_items: object = data
-        items: list = _raw_items if isinstance(_raw_items, list) else []
+        data = _unwrap_data(self._request("GET", f"/api/v1/mailboxes/{mailbox_id}/mails?{params}"))
+        if data is None:
+            return []
+        if isinstance(data, list):
+            return data
         if isinstance(data, dict):
             for key in ("data", "mails", "items", "value"):
                 sub = data.get(key)
                 if isinstance(sub, list):
-                    items = sub
-                    break
-        return items
+                    return sub
+        raise SmailrError("smailr mail list response is not a JSON message list; check the API base URL")
 
     def mail_detail(self, mail_id: str) -> dict:
         data = _unwrap_data(self._request("GET", f"/api/v1/mails/{mail_id}") or {})
-        return data if isinstance(data, dict) else {"raw": data}
+        if not isinstance(data, dict):
+            raise SmailrError("smailr mail detail response is not a JSON object; check the API base URL")
+        return data
 
 
 # ── Response shaping ──────────────────────────────────────────────────────────
@@ -246,6 +258,24 @@ def _format_received(value: Any) -> str:
     return text
 
 
+def _message_body(raw: dict) -> str:
+    """Read plain text and visible HTML, never CSS attributes or dict reprs."""
+    parts: list[str] = []
+    for key in _BODY_FIELDS:
+        value = raw.get(key)
+        if isinstance(value, dict):
+            value = value.get("content") or value.get("text") or value.get("html")
+        if not isinstance(value, str) or not value.strip():
+            continue
+        if "<" in value:
+            value = re.sub(r"(?is)<!--.*?-->|<(script|style|head)\b[^>]*>.*?</\1\s*>", " ", value)
+            value = re.sub(r"(?s)<[^>]+>", " ", value)
+        value = " ".join(html.unescape(value).split())
+        if value and value not in parts:
+            parts.append(value)
+    return "\n".join(parts)
+
+
 def _normalize_message(raw: dict, mailbox_email: str = "") -> dict:
     """Shape any Smailr mail object into the Graph-API-flavoured envelope used
     by :mod:`mail_otp` helpers (``_email_otp_candidate``/``_message_id``).
@@ -261,15 +291,14 @@ def _normalize_message(raw: dict, mailbox_email: str = "") -> dict:
         return ""
 
     subject = str(_first("subject", "title") or "")
-    body_raw = _first("body", "body_html", "body_text", "content", "html", "text")
-    body_text = str(body_raw or "")
-    sender = _first("from", "sender", "from_email", "sender_email", "from_address", "from_addr")
+    body_text = _message_body(raw)
+    sender = _first("from", "sender", "from_email", "sender_email", "from_address", "from_addr", "fromAddress")
     if isinstance(sender, dict):
         sender = sender.get("address") or sender.get("email") or sender.get("name") or ""
         if isinstance(sender, dict):
             sender = sender.get("address") or ""
     recipients: list[str] = []
-    for recipient_key in ("to", "toRecipients", "recipients", "to_addrs"):
+    for recipient_key in ("to", "toRecipients", "recipients", "to_addrs", "toAddrs", "toAddress"):
         raw_list = raw.get(recipient_key)
         if not raw_list:
             continue
@@ -279,17 +308,18 @@ def _normalize_message(raw: dict, mailbox_email: str = "") -> dict:
             raw_list = [raw_list]
         for item in raw_list:
             if isinstance(item, dict):
-                address = item.get("address") or (item.get("emailAddress") or {}).get("address") or item.get("email")
+                nested = item.get("emailAddress") or {}
+                address = item.get("address") or (nested.get("address") if isinstance(nested, dict) else nested)
+                address = address or item.get("email")
             else:
                 address = item
             address = str(address or "").strip().lower()
-            if address and address not in recipients:
-                recipients.append(address)
-
-    body = raw.get("body")
-    if isinstance(body, dict):
-        nested = body.get("content") or body.get("text") or body_text
-        body_text = str(nested or body_text)
+            if not address:
+                continue
+            parsed = [addr.strip().lower() for _name, addr in getaddresses([address]) if "@" in addr]
+            for addr in parsed or [address]:
+                if addr not in recipients:
+                    recipients.append(addr)
 
     received = str(
         _format_received(
@@ -335,14 +365,9 @@ def fetch_messages(client: SmailrClient, mailbox_id: str, mailbox_email: str, li
             # The list endpoint may return only headers.  Fetch the detail so
             # OTP extraction still works when the body is missing or is the
             # provider's 200-character preview instead of the full message.
-            body_value = ""
-            if isinstance(item, dict):
-                for key in ("body", "body_text", "body_html", "content", "text", "html"):
-                    value = item.get(key)
-                    if value:
-                        body_value = value.get("content") if isinstance(value, dict) else value
-                        break
+            body_value = _message_body(item) if isinstance(item, dict) else ""
             needs_detail = not body_value or len(str(body_value)) <= 500
+            detail_error = ""
             if isinstance(item, dict) and needs_detail:
                 message_id = str(item.get("id") or item.get("mail_id") or item.get("message_id") or "").strip()
                 if message_id:
@@ -350,10 +375,20 @@ def fetch_messages(client: SmailrClient, mailbox_id: str, mailbox_email: str, li
                         detail = client.mail_detail(message_id)
                         detail = _unwrap_data(detail)
                         if isinstance(detail, dict):
+                            if _message_body(detail):
+                                # A full detail replaces every preview representation,
+                                # including one stored under a different body key.
+                                item = {key: value for key, value in item.items() if key not in _BODY_FIELDS}
                             item = {**item, **detail}
-                    except Exception:
-                        pass
-            combined.append(_normalize_message(item, mailbox_email=mailbox_email))
+                    except Exception as exc:
+                        status = getattr(exc, "status_code", None)
+                        detail_error = (
+                            f"http_{status}" if isinstance(status, int) and 100 <= status <= 599 else "failed"
+                        )
+            message = _normalize_message(item, mailbox_email=mailbox_email)
+            if detail_error:
+                message["_smailr_detail_error"] = detail_error
+            combined.append(message)
         if len(items) < limit:
             break
         page += 1
@@ -373,15 +408,53 @@ def poll_otp(
 ) -> str | None:
     """Settle-stability OTP polling."""
     from ..mailbox.poll import _poll_otp_with_settle
-    from ..mailbox.mail_otp import email_otp_candidate
+    from ..mailbox.mail_otp import evaluate_email_otp_candidate, message_received_ts
 
     keyword = (subject_keyword or "").lower()
     excluded = {str(value or "").strip() for value in (excluded_otps or ())}
+    mailbox = SimpleNamespace(email=mailbox_email, provider="smailr")
+    last_summary = None
+    last_report_at = 0.0
+
+    def report(messages, reasons):
+        nonlocal last_summary, last_report_at
+        details = Counter(msg["_smailr_detail_error"] for msg in messages if msg.get("_smailr_detail_error"))
+        newest_ts = max((message_received_ts(msg) for msg in messages), default=0)
+        lag = max(0, issued_after_unix - newest_ts) if newest_ts else 0
+        summary = (len(messages), tuple(sorted(reasons.items())), tuple(sorted(details.items())), lag)
+        now = time.monotonic()
+        if summary == last_summary and now - last_report_at < 30:
+            return
+        last_summary, last_report_at = summary, now
+        emit(
+            _LOGGER,
+            "[Smailr 收信] INBOX 邮件=%d，可用验证码=%d，时间过滤=%d，收件人不匹配=%d，"
+            "发件人过滤=%d，无可提取验证码=%d，已用验证码=%d，正文读取失败=%d，最新邮件早于窗口=%ds",
+            len(messages),
+            reasons["matched"],
+            reasons["before_window"],
+            reasons["recipient_mismatch"],
+            reasons["sender_rejected"],
+            reasons["no_code"] + reasons["message_noise"] + reasons["subject_mismatch"],
+            reasons["excluded"],
+            sum(details.values()),
+            lag,
+            extra={
+                "event": "smailr_otp_poll_observation",
+                "message_count": len(messages),
+                "candidate_reasons": dict(reasons),
+                "detail_errors": dict(details),
+                "latest_before_window_seconds": lag,
+            },
+        )
 
     def _fetch_candidate():
-        for msg in fetch_messages(client, mailbox_id, mailbox_email, limit=10):
-            candidate = email_otp_candidate(
-                type("FakeMB", (), {"email": mailbox_email, "provider": "smailr"})(),
+        messages = fetch_messages(client, mailbox_id, mailbox_email, limit=10)
+        reasons = Counter()
+        selected = None
+        for msg in messages:
+            candidate, reason = evaluate_email_otp_candidate(
+                mailbox,
                 msg,
                 keyword=keyword,
                 issued_after_unix=issued_after_unix,
@@ -390,15 +463,19 @@ def poll_otp(
                 # Smailr currently stores some CJK OpenAI subjects as mojibake.
                 # Keep timestamp/sender/recipient checks, but allow the body OTP
                 # parser to decide when the subject cannot carry the keyword.
-                candidate = email_otp_candidate(
-                    type("FakeMB", (), {"email": mailbox_email, "provider": "smailr"})(),
+                candidate, reason = evaluate_email_otp_candidate(
+                    mailbox,
                     msg,
                     keyword="",
                     issued_after_unix=issued_after_unix,
                 )
-            if candidate and candidate.get("otp") not in excluded:
-                return candidate
-        return None
+            if candidate and candidate.get("otp") in excluded:
+                candidate, reason = None, "excluded"
+            reasons[reason] += 1
+            if candidate and selected is None:
+                selected = candidate
+        report(messages, reasons)
+        return selected
 
     def _is_newer(a, b) -> bool:
         if a is None:

@@ -1,5 +1,13 @@
 {
   "edges": {
+    "sms_tool/providers/ports.py -> sms_tool.config": {
+      "reason": "deferred",
+      "why": "Mailbox direct mode (2026-12-06): read the active runtime configuration at the provider request boundary so a disabled mailbox proxy also suppresses environment proxies. Keep the config loader out of importing the provider ports module."
+    },
+    "sms_tool/providers/ports.py -> sms_tool.proxy.routing": {
+      "reason": "deferred",
+      "why": "Mailbox direct mode (2026-12-06): delegate the opt-out decision to its single policy owner when a mailbox request is made. Providers share this port instead of each importing the proxy routing stack or copying the switch interpretation."
+    },
     "sms_tool/accounts/account_import.py -> sms_tool.kernel.paths": {
       "reason": "deferred",
       "why": "CPA 导出导入器 (2026-11-19): the sessions directory is resolved from the runtime config only when an import actually runs, so `kernel.paths` (and the config it reads for the default output directory) is not part of importing this module. Deferring also keeps the frozen `accounts -> sms_tool/kernel` pair count unchanged."

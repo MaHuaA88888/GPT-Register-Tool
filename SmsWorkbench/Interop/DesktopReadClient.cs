@@ -208,6 +208,10 @@ namespace SmsWorkbench.Interop
                     commandName, BuildOneShotArguments(operation, accountId, email), cancellationToken)
                     .ConfigureAwait(false);
             }
+            // A successful resident envelope may contain an operation failure
+            // (for example mailbox_credentials_missing). Preserve that answer
+            // before validating the temporary-file path, as one-shot reads do.
+            RequireSuccessfulPayload(payload);
             string path = payload.TryGetProperty("path", out JsonElement value) ? value.GetString() ?? "" : "";
             string fullPath = ValidateTemporaryPath(path, expectedPrefix);
             try
@@ -303,10 +307,15 @@ namespace SmsWorkbench.Interop
         {
             if (!result.Payload.HasValue) throw new InvalidOperationException("Desktop read backend returned no payload");
             JsonElement payload = result.Payload.Value;
+            RequireSuccessfulPayload(payload);
+            return payload;
+        }
+
+        private static void RequireSuccessfulPayload(JsonElement payload)
+        {
             if (payload.TryGetProperty("ok", out JsonElement ok) && !ok.GetBoolean())
                 throw new InvalidOperationException(
                     payload.TryGetProperty("error", out JsonElement error) ? error.GetString() : "Desktop read failed");
-            return payload;
         }
 
         // ── Resident channel ─────────────────────────────────────────────

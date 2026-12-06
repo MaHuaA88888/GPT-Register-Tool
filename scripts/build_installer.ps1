@@ -260,6 +260,9 @@ GPT-Register-Tool Windows package
 Start the desktop UI with:
   dist\net10\SmsWorkbench.exe
 
+The desktop UI requires .NET 10 Desktop Runtime x64. The setup EXE bundles
+its own runtime, which does not install the desktop runtime system-wide.
+
 First-run setup:
   1. The package ships a pinned CPython under runtime\python and uses it
      automatically; Python does not need to be installed system-wide.

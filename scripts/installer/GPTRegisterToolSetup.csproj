@@ -3,6 +3,9 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- Opt out of default CET hardware shadow-stack protection so the setup
+         host can start on older Windows 10 patches; see runtime-packaging.md. -->
+    <CETCompat>false</CETCompat>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>GPTRegisterToolSetup</AssemblyName>

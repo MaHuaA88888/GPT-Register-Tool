@@ -33,6 +33,7 @@ namespace SmsWorkbench.Interop
 
             using var timeout = new CancellationTokenSource(command.Timeout);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+            using var inputLifetime = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
             using var process = new Process { StartInfo = CreateStartInfo(command), EnableRaisingEvents = true };
             string commandId = command.EnvironmentVariables.TryGetValue("SMS_TOOL_COMMAND_ID", out string? configuredCommandId)
                 && !string.IsNullOrWhiteSpace(configuredCommandId)
@@ -61,7 +62,10 @@ namespace SmsWorkbench.Interop
                     "请安装 Python 3.12+ 并加入 PATH,或在 设置 → 数据与文件 → 运行环境 里配置解释器完整路径。", ex);
             }
 
-            Task stdoutTask = PumpAsync(process.StandardOutput, stdout, BackendOutputChannel.StandardOutput, progress);
+            Task stdoutTask = PumpAsync(
+                process.StandardOutput, stdout, BackendOutputChannel.StandardOutput, progress,
+                command.EmailOtpInput == null ? null : process.StandardInput,
+                command.EmailOtpInput, inputLifetime.Token);
             Task stderrTask = PumpAsync(process.StandardError, stderr, BackendOutputChannel.StandardError, progress);
             bool timedOut = false;
 
@@ -79,8 +83,12 @@ namespace SmsWorkbench.Interop
                 KillProcessTree(process);
                 throw;
             }
-
-            await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
+            finally
+            {
+                // A process exit, timeout or cancellation also closes any input dialog.
+                inputLifetime.Cancel();
+                await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
+            }
             int exitCode = process.HasExited ? process.ExitCode : -1;
             string output = stdout.Text;
             string error = SensitiveDataSanitizer.Redact(stderr.Text);
@@ -157,6 +165,7 @@ namespace SmsWorkbench.Interop
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                RedirectStandardInput = command.EmailOtpInput != null,
                 CreateNoWindow = true,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
@@ -174,7 +183,10 @@ namespace SmsWorkbench.Interop
             StreamReader reader,
             BackendOutputCapture capture,
             BackendOutputChannel channel,
-            IProgress<BackendOutputLine>? progress)
+            IProgress<BackendOutputLine>? progress,
+            TextWriter? inputWriter = null,
+            Func<int, CancellationToken, Task<string?>>? emailOtpInput = null,
+            CancellationToken inputCancellation = default)
         {
             while (await reader.ReadLineAsync().ConfigureAwait(false) is string line)
             {
@@ -191,6 +203,22 @@ namespace SmsWorkbench.Interop
                     ? line
                     : SensitiveDataSanitizer.Redact(line);
                 progress?.Report(new BackendOutputLine(channel, displayLine));
+                if (inputWriter != null && emailOtpInput != null)
+                {
+                    try
+                    {
+                        await BackendEmailOtpInput.TryHandleAsync(
+                            line, inputWriter, emailOtpInput, inputCancellation).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (inputCancellation.IsCancellationRequested)
+                    {
+                        // Keep draining output while the process is being stopped.
+                    }
+                    catch (IOException)
+                    {
+                        // The backend may exit while its input dialog is open.
+                    }
+                }
             }
         }
 

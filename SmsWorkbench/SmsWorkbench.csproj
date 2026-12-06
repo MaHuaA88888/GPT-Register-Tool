@@ -4,6 +4,10 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <!-- Older Windows 10 patches lack the special user-mode APC support CET
+         needs. Disable default hardware shadow-stack protection for this EXE;
+         see docs/current/runtime-packaging.md for the compatibility tradeoff. -->
+    <CETCompat>false</CETCompat>
     <!-- Nullable is on project-wide since 2026-11. The historical note said a
          wholesale flip reported 147 findings across ~25 files (measured
          2026-09-02); those were paid off file-by-file with `#nullable enable`
