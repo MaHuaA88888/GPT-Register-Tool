@@ -241,9 +241,11 @@ namespace SmsWorkbench
             IReadOnlyList<string> proxyPool,
             string? phoneSource = null,
             string? tempDirectory = null,
-            bool webLoginFirst = false)
+            bool webLoginFirst = false,
+            bool webPasswordLogin = false)
         {
             RequireArgument(credentialLine, nameof(credentialLine));
+            webLoginFirst |= webPasswordLogin;
             // The backend owns parsing. Transport the raw line through a temporary
             // file so passwords and TOTP seeds never appear in command arguments.
             var args = new List<string>
@@ -251,6 +253,7 @@ namespace SmsWorkbench
                 "--one-click-sms", "--workers", "1", "--refresh-timeout", "60", "--single-sms-email-otp-stdin"
             };
             if (webLoginFirst) args.Add("--single-sms-web-login");
+            if (webPasswordLogin) args.Add("--single-sms-web-password-login");
             AppendPhoneSource(args, phoneSource);
             AppendProxyPool(args, proxyPool);
             string path = Path.Combine(TempDirectory(tempDirectory), UniqueTempFileName("single_sms_"));
@@ -258,7 +261,8 @@ namespace SmsWorkbench
             {
                 File.WriteAllText(path, credentialLine, Utf8NoBom);
                 args.AddRange(new[] { "--single-sms-file", path });
-                return new BackendCommandPlan(webLoginFirst ? "单次接码（网页登录）" : "单次接码", args, TemporaryFiles: new[] { path });
+                string taskName = webPasswordLogin ? "单次接码（网页密码登录）" : webLoginFirst ? "单次接码（网页登录）" : "单次接码";
+                return new BackendCommandPlan(taskName, args, TemporaryFiles: new[] { path });
             }
             catch
             {

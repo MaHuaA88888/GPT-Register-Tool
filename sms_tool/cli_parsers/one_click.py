@@ -19,6 +19,11 @@ def register(parser: argparse.ArgumentParser) -> None:
         help="Complete ChatGPT web login before OAuth (requires --single-sms-file)",
     )
     parser.add_argument(
+        "--single-sms-web-password-login",
+        action="store_true",
+        help="Require password as the first web-login credential; stop instead of falling back to email (requires --single-sms-web-login)",
+    )
+    parser.add_argument(
         "--single-sms-email-otp-stdin",
         action="store_true",
         help="Request manual email codes from the desktop through stdin (requires --single-sms-file)",

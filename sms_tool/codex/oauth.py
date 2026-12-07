@@ -127,6 +127,7 @@ def refresh_codex_oauth_session(
     password_login_only=False,
     email_otp_input=None,
     web_login_first=False,
+    web_password_login=False,
 ):
     if _is_terminal_account_data(data):
         return {
@@ -146,6 +147,7 @@ def refresh_codex_oauth_session(
         **({"password_login_only": True} if password_login_only else {}),
         **({"email_otp_input": email_otp_input} if email_otp_input is not None else {}),
         **({"web_login_first": True} if web_login_first else {}),
+        **({"web_password_login": True} if web_password_login else {}),
     )
     if not result.get("ok"):
         return result
@@ -173,7 +175,10 @@ def collect_codex_oauth_tokens(
     password_login_only=False,
     email_otp_input=None,
     web_login_first=False,
+    web_password_login=False,
 ):
+    if web_password_login and not web_login_first:
+        return {"ok": False, "error": "web_password_login_requires_web_login"}
     select_auth_fingerprint(rotate=True)
     email = str(data.get("email") or "").strip().lower()
     if not email:
@@ -188,6 +193,7 @@ def collect_codex_oauth_tokens(
             phone_pool=phone_pool,
             phone_probe_only=phone_probe_only,
             email_otp_input=email_otp_input,
+            password_required=web_password_login,
         )
     oauth = _new_oauth_request()
     if session is None or password_login_only:

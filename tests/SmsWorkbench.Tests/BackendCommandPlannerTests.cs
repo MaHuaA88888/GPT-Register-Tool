@@ -156,18 +156,22 @@ public sealed class BackendCommandPlannerTests
     // ── One-click SMS ───────────────────────────────────────────────────
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void CreateSingleSms_UsesTemporaryCredentialsWithoutAnAccountSelection(bool webLoginFirst)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void CreateSingleSms_UsesTemporaryCredentialsWithoutAnAccountSelection(bool webLoginFirst, bool webPasswordLogin)
     {
         const string input = "user@example.test---demo-password----demo-totp";
-        var first = BackendCommandPlanner.CreateSingleSms(input, Array.Empty<string>(), "herosms", webLoginFirst: webLoginFirst);
+        var first = BackendCommandPlanner.CreateSingleSms(input, Array.Empty<string>(), "herosms", webLoginFirst: webLoginFirst, webPasswordLogin: webPasswordLogin);
         var second = BackendCommandPlanner.CreateSingleSms(input, Array.Empty<string>(), "herosms");
         try
         {
-            Assert.Equal(webLoginFirst ? "单次接码（网页登录）" : "单次接码", first.TaskName);
-            Assert.Equal(webLoginFirst, first.Arguments.Contains("--single-sms-web-login"));
+            Assert.Equal(webPasswordLogin ? "单次接码（网页密码登录）" : webLoginFirst ? "单次接码（网页登录）" : "单次接码", first.TaskName);
+            Assert.Equal(webLoginFirst || webPasswordLogin, first.Arguments.Contains("--single-sms-web-login"));
+            Assert.Equal(webPasswordLogin, first.Arguments.Contains("--single-sms-web-password-login"));
             Assert.DoesNotContain("--single-sms-web-login", second.Arguments);
+            Assert.DoesNotContain("--single-sms-web-password-login", second.Arguments);
             Assert.Contains("--one-click-sms", first.Arguments);
             Assert.Contains("--single-sms-file", first.Arguments);
             Assert.Contains("--single-sms-email-otp-stdin", first.Arguments);

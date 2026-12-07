@@ -80,6 +80,26 @@ class OneClickCommandContext:
     persist_failure: Callable[..., dict[str, Any]]
 
 
+def _single_sms_login_options(args: Any) -> dict[str, bool]:
+    single_path = getattr(args, "single_sms_file", None)
+    web_login_first = bool(getattr(args, "single_sms_web_login", False))
+    web_password_login = bool(getattr(args, "single_sms_web_password_login", False))
+    if web_password_login and not web_login_first:
+        safe_print("[Error] 网页密码登录需要启用单次接码的网页登录方式。")
+        raise SystemExit(2)
+    if web_login_first and not single_path:
+        safe_print("[Error] 网页登录方式仅适用于单次接码。")
+        raise SystemExit(2)
+    if getattr(args, "single_sms_email_otp_stdin", False) and not single_path:
+        safe_print("[Error] 手动输入邮箱验证码仅适用于单次接码。")
+        raise SystemExit(2)
+    return {
+        **({"password_login_only": True} if single_path else {}),
+        **({"web_login_first": True} if web_login_first else {}),
+        **({"web_password_login": True} if web_password_login else {}),
+    }
+
+
 def one_click_sms(args: Any, ctx: OneClickCommandContext) -> None:
     """Refresh selected account(s) through Codex OAuth and phone SMS, then store RT."""
     from ..codex.oauth import refresh_codex_oauth_session
@@ -88,13 +108,8 @@ def one_click_sms(args: Any, ctx: OneClickCommandContext) -> None:
 
     single_input = None
     single_path = getattr(args, "single_sms_file", None)
-    web_login_first = bool(getattr(args, "single_sms_web_login", False))
-    if web_login_first and not single_path:
-        safe_print("[Error] 网页登录方式仅适用于单次接码。")
-        raise SystemExit(2)
-    if getattr(args, "single_sms_email_otp_stdin", False) and not single_path:
-        safe_print("[Error] 手动输入邮箱验证码仅适用于单次接码。")
-        raise SystemExit(2)
+    login_options = _single_sms_login_options(args)
+    web_login_first = login_options.get("web_login_first", False)
     if single_path:
         if any(
             getattr(args, key, None)
@@ -220,8 +235,7 @@ def one_click_sms(args: Any, ctx: OneClickCommandContext) -> None:
                 timeout=args.refresh_timeout,
                 force_email_otp_login=not bool(single_input),
                 phone_pool=phone_pool,
-                **({"password_login_only": True} if single_input else {}),
-                **({"web_login_first": True} if web_login_first else {}),
+                **login_options,
                 **(
                     {"email_otp_input": manual_email_otp}
                     if single_input and getattr(args, "single_sms_email_otp_stdin", False)

@@ -150,8 +150,8 @@ PROVIDERS: dict[str, SmsProviderSpec] = {
         frozenset({"herosms", "hero_sms", "hero-sms", "hero"}),
         default_endpoint="https://hero-sms.com/stubs/handler_api.php",
         api_key_env="HEROSMS_API_KEY",
-        docs_url="https://www.hero-sms.xyz/api",
-        note="SMS-Activate compatible; serves getNumberV2/getStatus/setStatus.",
+        docs_url="https://hero-sms.com/cn/api",
+        note="SMS-Activate compatible; handler actions have legacy compatibility fallbacks.",
     ),
     "grizzly": SmsProviderSpec(
         "grizzly",

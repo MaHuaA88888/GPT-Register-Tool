@@ -5,7 +5,8 @@ namespace SmsWorkbench.Dialogs
     public partial class SingleSmsDialog : Window
     {
         public string CredentialLine { get; private set; } = string.Empty;
-        public bool WebLoginFirst => LoginMode.SelectedIndex == 1;
+        public bool WebLoginFirst => LoginMode.SelectedIndex is 1 or 2;
+        public bool WebPasswordLogin => LoginMode.SelectedIndex == 2;
 
         public SingleSmsDialog(Window owner)
         {

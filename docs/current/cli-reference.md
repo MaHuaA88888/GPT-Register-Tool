@@ -159,6 +159,7 @@ are omitted.
 | `--single-sms-email-otp-stdin` | — | Request manual email codes from the desktop through stdin (requires --single-sms-file) |
 | `--single-sms-file` | value | Use one email---password----TOTP-secret line with --one-click-sms (password login, no mailbox selection) |
 | `--single-sms-web-login` | — | Complete ChatGPT web login before OAuth (requires --single-sms-file) |
+| `--single-sms-web-password-login` | — | Require password as the first web-login credential; stop instead of falling back to email (requires --single-sms-web-login) |
 | `--skip-team-eligibility-check` | — | Skip read-only team-1-month-free coupon pre-check before creating Team checkout link |
 | `--smailr-domain` | value | Smailr mailbox domain, default smailr.default_domain in config.json |
 | `--smsbower-country` | value | SMSBower country ID for phone registration (default: from config) |

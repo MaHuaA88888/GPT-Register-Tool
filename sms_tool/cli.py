@@ -355,6 +355,17 @@ def build_parser():
     return parser
 
 
+def _validate_single_sms_args(parser, args):
+    if getattr(args, "single_sms_file", None) and not args.one_click_sms:
+        parser.error("--single-sms-file requires --one-click-sms")
+    if getattr(args, "single_sms_email_otp_stdin", False) and not getattr(args, "single_sms_file", None):
+        parser.error("--single-sms-email-otp-stdin requires --single-sms-file")
+    if getattr(args, "single_sms_web_login", False) and not getattr(args, "single_sms_file", None):
+        parser.error("--single-sms-web-login requires --single-sms-file")
+    if getattr(args, "single_sms_web_password_login", False) and not getattr(args, "single_sms_web_login", False):
+        parser.error("--single-sms-web-password-login requires --single-sms-web-login")
+
+
 def main():
     # Parsed ahead of the real parser so `--init-config` can run on a machine
     # whose config is empty -- `initialize_runtime_config` would raise first.
@@ -390,12 +401,7 @@ def main():
 
     parser = build_parser()
     args = parser.parse_args()
-    if getattr(args, "single_sms_file", None) and not args.one_click_sms:
-        parser.error("--single-sms-file requires --one-click-sms")
-    if getattr(args, "single_sms_email_otp_stdin", False) and not getattr(args, "single_sms_file", None):
-        parser.error("--single-sms-email-otp-stdin requires --single-sms-file")
-    if getattr(args, "single_sms_web_login", False) and not getattr(args, "single_sms_file", None):
-        parser.error("--single-sms-web-login requires --single-sms-file")
+    _validate_single_sms_args(parser, args)
     if args.register_and_import:
         args.import_cpa = True
     _normalize_proxy_args(args)

@@ -36,7 +36,8 @@ namespace SmsWorkbench.Views
                 dialog.CredentialLine,
                 GetRegistrationProxyPool(),
                 SmsProviderCatalog.Resolve(settingsService.GetString("phone_reuse.source")).Key,
-                webLoginFirst: dialog.WebLoginFirst);
+                webLoginFirst: dialog.WebLoginFirst,
+                webPasswordLogin: dialog.WebPasswordLogin);
             RunBackend(plan);
         }
     }

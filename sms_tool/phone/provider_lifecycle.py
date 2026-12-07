@@ -27,6 +27,7 @@ from .config import _int_value
 from .sms_provider_adapter import SmsProviderAdapter, provider_name
 from .smsbower import (
     SmsBowerClient,
+    SmsHandlerError,
     normalize_country,
     normalize_phone,
     normalize_service,
@@ -170,6 +171,9 @@ def _acquire_smsbower_number(slot: PhoneSlot) -> bool:
                     RENTAL_NO_NUMBERS_MAX_ATTEMPTS,
                     error,
                 )
+                if isinstance(exc, SmsHandlerError) and not exc.retryable_no_numbers:
+                    # Unknown purchases must not buy again through the next country.
+                    return False
                 if "NO_BALANCE" in error or "BAD_KEY" in error:
                     return False
                 if "NO_NUMBERS" not in error:

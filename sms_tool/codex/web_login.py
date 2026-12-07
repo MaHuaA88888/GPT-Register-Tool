@@ -19,7 +19,14 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def collect_web_login_tokens(
-    data, *, proxy=None, timeout=180, phone_pool=None, phone_probe_only=False, email_otp_input=None
+    data,
+    *,
+    proxy=None,
+    timeout=180,
+    phone_pool=None,
+    phone_probe_only=False,
+    email_otp_input=None,
+    password_required=False,
 ):
     # Delayed import keeps oauth.py as the existing protocol/persistence facade.
     from . import oauth
@@ -28,7 +35,9 @@ def collect_web_login_tokens(
     try:
         did = str(uuid.uuid4())
         session = oauth._new_codex_session(proxy=proxy, device_id=did)
-        flow = _WebLogin(session, data, did, proxy, timeout, email_otp_input, oauth)
+        flow = _WebLogin(
+            session, data, did, proxy, timeout, email_otp_input, oauth, password_required=password_required
+        )
         flow.login()
         flow.phase = "OAuth 授权"
         helpers._emit(_LOGGER, "[*] 网页登录已完成，使用同一会话继续 OAuth 授权")
@@ -78,10 +87,11 @@ def collect_web_login_tokens(
 
 
 class _WebLogin:
-    def __init__(self, session, data, did, proxy, timeout, email_input, protocol):
+    def __init__(self, session, data, did, proxy, timeout, email_input, protocol, *, password_required=False):
         self.session, self.data, self.did = session, data, did
         self.proxy, self.timeout, self.email_input = proxy, timeout, email_input
         self.protocol = protocol
+        self.password_required = password_required
         self.phase = "网页登录"
         self.login_method = ""
         self.referer = helpers.endpoints.CHATGPT_BASE + "/"
@@ -194,6 +204,8 @@ class _WebLogin:
     def login(self):
         chat = helpers.endpoints.CHATGPT_BASE
         helpers._emit(_LOGGER, "[*] 单次接码方式：网页登录后授权；正在建立网页登录会话")
+        if self.password_required:
+            helpers._emit(_LOGGER, "[*] 网页登录方式：账号密码 + 2FA；密码入口不可用时停止")
         self.follow(self.session, chat + "/")
         self.request(self.session, "get", helpers.endpoints.CHATGPT_AUTH_PROVIDERS, label="Web login providers")
         csrf = self.json(self.request(self.session, "get", chat + "/api/auth/csrf", label="Web login CSRF"))
@@ -237,6 +249,8 @@ class _WebLogin:
                 self.phase = "密码验证"
                 if step in completed:
                     raise RuntimeError("web_login_password_not_accepted")
+                if self.password_required and not self.is_password_login_page(current):
+                    raise RuntimeError("web_login_password_entry_unavailable:unexpected_password_page")
                 helpers._emit(_LOGGER, "[*] 网页登录：按服务端要求验证密码")
                 response = self.request(
                     self.session,
@@ -250,11 +264,14 @@ class _WebLogin:
                     ),
                 )
                 payload = self.json(response)
+                helpers._emit(_LOGGER, "[*] 网页登录：密码校验通过，继续服务端要求的验证")
             elif helpers._needs_email_otp(current):
                 step = "email_otp"
                 self.phase = "邮箱验证"
                 if step in completed:
                     raise RuntimeError("web_login_email_code_not_accepted")
+                if self.password_required and "password" not in completed:
+                    raise RuntimeError("web_login_password_entry_unavailable:email_verification")
                 if self.email_input is None:
                     raise RuntimeError("web_login_email_otp_input_required")
                 self.send_email_code(current)
@@ -291,6 +308,15 @@ class _WebLogin:
             _, current = self.follow(self.session, next_url, payload=payload)
         raise RuntimeError("web_login_step_limit")
 
+    @staticmethod
+    def is_password_login_page(url):
+        parsed = urlparse(url)
+        return (
+            parsed.scheme == "https"
+            and parsed.netloc == urlparse(helpers.AUTH_BASE).netloc
+            and parsed.path.rstrip("/").lower() in {"/log-in/password", "/login/password"}
+        )
+
     def prefer_password_login(self, current):
         """Try the transaction's password form before accepting its initial OTP route.
 
@@ -309,20 +335,36 @@ class _WebLogin:
         target = parsed._replace(path="/log-in/password", fragment="").geturl()
         helpers._emit(_LOGGER, "[*] 网页登录：优先检查当前会话的密码登录入口")
         response, password_url = self.follow(self.session, target, allowed_statuses=(400, 404, 405))
-        landed = urlparse(password_url)
-        if (
-            response is not None
-            and response.status_code == 200
-            and landed.netloc == parsed.netloc
-            and landed.path.rstrip("/").lower() in {"/log-in/password", "/login/password"}
-            and _has_password_form(response)
-        ):
+        status = int(getattr(response, "status_code", 0) or 0)
+        password_page = self.is_password_login_page(password_url)
+        password_form = _has_password_form(response)
+        page_label = "密码登录" if password_page else "邮箱验证" if helpers._needs_email_otp(password_url) else "其他"
+        helpers._emit(
+            _LOGGER,
+            f"[*] 密码入口检查：HTTP {status}，页面={page_label}，HTML 密码表单={'有' if password_form else '无'}",
+        )
+        # toSub2 identifies an existing login password page by its final URL.
+        # In explicit password mode, accept that route even when the form is
+        # rendered by JavaScript; the password API must still accept the secret.
+        if status == 200 and password_page and (password_form or self.password_required):
             helpers._emit(_LOGGER, "[*] 网页登录：密码入口可用，优先使用账号密码及按需 2FA")
             return password_url
+        reason = (
+            f"http_{status}"
+            if status != 200
+            else "password_form_missing"
+            if password_page
+            else "returned_to_email"
+            if helpers._needs_email_otp(password_url)
+            else "unexpected_page"
+        )
+        if self.password_required:
+            helpers._emit(_LOGGER, "[网页登录] 密码登录入口不可用，本次任务已停止；尚未提交密码或请求邮箱验证码")
+            raise RuntimeError(f"web_login_password_entry_unavailable:{reason}")
         # The password page can redirect straight back to email verification.
         # Restore that page after a rejected/empty sibling form, preserving the
         # transaction query instead of submitting a password to an unknown step.
-        helpers._emit(_LOGGER, "[*] 网页登录：当前会话未提供可用密码入口，仍需邮箱验证")
+        helpers._emit(_LOGGER, "[*] 网页登录：未确认可用密码表单，按当前方式继续邮箱验证；不能据此判断账号没有密码")
         _, restored = self.follow(self.session, current)
         return restored
 

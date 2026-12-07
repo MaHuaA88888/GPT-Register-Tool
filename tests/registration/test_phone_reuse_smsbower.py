@@ -41,7 +41,7 @@ class SmsBowerPhoneReuseTests(unittest.TestCase):
         self.assertEqual(normalize_phone("233555123456"), "+233555123456")
 
     def test_smsbower_exact_tier_is_forwarded_to_get_number_v2(self):
-        response = Mock(text="ACCESS_NUMBER:act-1:573001234567")
+        response = Mock(status_code=200, text="ACCESS_NUMBER:act-1:573001234567")
         response.raise_for_status.return_value = None
         client = SmsBowerClient(api_key="test-key")
 

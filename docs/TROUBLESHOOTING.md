@@ -457,12 +457,31 @@ SMSBower 的 V3 还可能有 `provider_id → {price, count}` 一层。
 - `getPrices…:invalid_response`：接口返回了不支持的内容；检查是否把网站首页填成了 API 地址。
 
 HeroSMS 的 SMS-Activate 兼容接口为 `https://hero-sms.com/stubs/handler_api.php`。
-官方说明：[API](https://hero-sms.com/api)、[OpenAPI](https://hero-sms.com/docs/v1/openapi.json?locale=en)。
+官方说明：[中文 API](https://hero-sms.com/cn/api)、[OpenAPI](https://hero-sms.com/docs/v1/openapi.json?locale=en)。
 目录读取使用供应商自己的连接会话，不通过注册代理预检；注册预检通过不能证明平台 API 可达。
+
+若日志在网页登录、密码和 2FA 均成功后出现 `provider refresh failed`、`acquire failed`、
+`herosms_prepare_failed`，失败点是供应商报价/取号，尚未进入短信收取。旧客户端在这里
+固定调用 `getPricesV3`、`getNumberV2`，未使用目录查询已有的兼容回退，并丢弃 HTTP 错误正文。
+因此旧日志中的 URL + 404 不足以证明地址错误、密钥错误或没有库存。
+
+现在租号客户端在 `BAD_ACTION` 或无已知业务错误的文本/HTML 404、405 时单次回退到
+`getPrices` / `getNumber`，保留全部国家、服务及价格限制，支持旧价格结构和 JSON 字符串返回。
+新的错误形如 `getNumberV2: HTTP 404, code=NO_NUMBERS, response=json`：
+`NO_NUMBERS` 表示供应商明确报告没有可用号码；`BAD_KEY` / `NO_BALANCE` 分别表示密钥/余额问题。
+`code=NOT_FOUND` 或 `code=unknown, response=json` 仍不能确定原因，会停止取号，不能盲目换接口购买。
+纯文本/HTML 回退后若 `getNumber` 仍然 404，应核对自定义 API 地址与供应商服务状态。
+超时、5xx、访问拒绝及无法解析的成功响应不会触发兼容取号，也不会切到下一国家重复购买。
+错误信息只包含固定错误码和响应类别，不显示供应商正文、密钥或完整请求 URL。
+
+2026-12-07 复查时，当前环境访问中文文档页及 OpenAPI 均收到访问挑战，未完成最新接口表核验。
+无密钥的公开 handler 请求得到 422（缺少 `api_key`），说明端点当时能返回参数校验结果；
+这不证明所有 action 可用。本次兼容分支用离线响应验证，没有用真实密钥购买号码。
 
 回归检查覆盖嵌套价格、V3 回退、服务过滤、供应商编号、余额独立查询、错误提示和取消行为：
 `tests/workbench/test_sms_vendor_api.py`、`SmsProviderOnlineLookupTests.cs`、
 `SmsVendorPayloadMapperTests.cs`、`SmsProviderDialogViewModelTests.cs`。
+租号兼容、错误分类和避免重复购买的回归见 `tests/registration/test_sms_handler_protocol.py`。
 
 
 ## 16. 切过接码供应商之后，另外几家报 `401 (Unauthorized)` / `NOKEY`

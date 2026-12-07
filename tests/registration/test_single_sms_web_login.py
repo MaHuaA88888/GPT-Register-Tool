@@ -38,6 +38,8 @@ class LoginServer:
         self.web_workspace_payload = None
         self.oauth_workspace_payload = None
         self.workspace_page_payloads = {}
+        self.password_page_html = None
+        self.password_page_redirect = ""
 
     def reply(self, url, payload=None, status=200, headers=None, text=None):
         return SimpleNamespace(
@@ -76,9 +78,13 @@ class LoginServer:
             return self.reply(url, {"url": AUTH + page})
         if path == "/log-in/password":
             self.password_page_queries.append(parse_qs(urlparse(url).query))
+            if self.password_page_redirect:
+                return self.reply(url, status=302, headers={"Location": self.password_page_redirect})
+            if self.password_page_html is not None:
+                return self.reply(url, text=self.password_page_html)
             kind = "email" if self.sequence == "email_mfa" else "password"
             return self.reply(url, text=f'<form><input type="{kind}" name="{kind}"></form>')
-        if path in ("/email-verification", "/add-phone"):
+        if path in ("/email-verification", "/add-phone", "/create-account/password"):
             return self.reply(url)
         if path == "/api/accounts/password/verify":
             assert kwargs["json"]["password"] == " demo-password "
@@ -151,7 +157,7 @@ class LoginServer:
         return {"ok": True, "next_url": AUTH + "/workspace?auth_page=test"}
 
 
-def run(server, monkeypatch, email_input=None, *, phone_probe_only=False):
+def run(server, monkeypatch, email_input=None, *, phone_probe_only=False, password_required=False):
     import pyotp
 
     new_session = Mock(return_value=server)
@@ -172,6 +178,7 @@ def run(server, monkeypatch, email_input=None, *, phone_probe_only=False):
         proxy="http://proxy.example.test:8080",
         password_login_only=True,
         web_login_first=True,
+        web_password_login=password_required,
         email_otp_input=email_input,
         phone_pool=pool,
         persist=False,
@@ -391,3 +398,88 @@ def test_web_workspace_payload_is_not_reused_for_a_later_oauth_transaction(monke
     assert "/oauth/authorize" in paths
     assert "/oauth/token" not in paths
     server.phone.assert_not_called()
+
+
+@pytest.mark.parametrize("password_required", [False, True])
+def test_explicit_password_mode_accepts_dynamic_password_page_without_html_form(password_required, monkeypatch, capsys):
+    server = LoginServer(sequence="email_password_mfa")
+    server.password_page_html = '<html><div id="root"></div><script src="/assets/login.js"></script></html>'
+    prompt = Mock(return_value="001234")
+    result = run(server, monkeypatch, prompt, password_required=password_required)
+    assert result["ok"] is True
+    paths = [path for _, path, _ in server.requests]
+    assert paths.count("/api/accounts/password/verify") == int(password_required)
+    assert paths.count("/api/accounts/email-otp/send") == int(not password_required)
+    assert prompt.call_count == int(not password_required)
+    assert result["login_method"] == ("password" if password_required else "email_otp")
+    assert server.password_page_queries == [{"auth_page": ["initial-login"]}]
+    output = capsys.readouterr().out
+    assert "HTTP 200，页面=密码登录，HTML 密码表单=无" in output
+    for private in (SECRET, "demo-password", EMAIL, "initial-login", "001234"):
+        assert private not in output
+
+
+@pytest.mark.parametrize("status", [400, 404, 405])
+def test_explicit_password_mode_stops_when_entry_is_unavailable(status, monkeypatch):
+    server = LoginServer(sequence="email_password_mfa", rejected="/log-in/password")
+    server.rejected_status = status
+    prompt = Mock(return_value="001234")
+    result = run(server, monkeypatch, prompt, password_required=True)
+    assert result["error"] == f"web_login_password_entry_unavailable:http_{status}"
+    paths = [path for _, path, _ in server.requests]
+    assert "/api/accounts/password/verify" not in paths
+    assert "/api/accounts/email-otp/send" not in paths
+    prompt.assert_not_called()
+    server.phone.assert_not_called()
+
+
+@pytest.mark.parametrize("redirect", ["/email-verification", "/create-account/password"])
+def test_explicit_password_mode_does_not_submit_to_a_different_login_step(redirect, monkeypatch):
+    server = LoginServer(sequence="email_password_mfa")
+    server.password_page_redirect = AUTH + redirect
+    prompt = Mock(return_value="001234")
+    result = run(server, monkeypatch, prompt, password_required=True)
+    assert result["error"].startswith("web_login_password_entry_unavailable:")
+    paths = [path for _, path, _ in server.requests]
+    assert "/api/accounts/password/verify" not in paths
+    assert "/api/accounts/email-otp/send" not in paths
+    prompt.assert_not_called()
+    server.phone.assert_not_called()
+
+
+@pytest.mark.parametrize("sequence", ["password_mfa", "password_email_mfa", "password_mfa_email"])
+def test_explicit_password_mode_still_completes_server_requested_followup_checks(sequence, monkeypatch):
+    server = LoginServer(sequence=sequence)
+    prompt = Mock(return_value="001234")
+    result = run(server, monkeypatch, prompt, password_required=True)
+    assert result["ok"] is True
+    paths = [path for _, path, _ in server.requests]
+    assert paths.count("/api/accounts/password/verify") == 1
+    assert paths.count("/api/accounts/mfa/verify") == 1
+    if sequence != "password_mfa":
+        assert paths.index("/api/accounts/password/verify") < paths.index("/api/accounts/email-otp/send")
+    assert prompt.call_count == int(sequence != "password_mfa")
+    server.phone.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "path,status", [("/api/accounts/password/verify", 401), ("/log-in/password", 403), ("/log-in/password", 429)]
+)
+def test_explicit_password_mode_stops_on_rejection_without_email_fallback(path, status, monkeypatch):
+    server = LoginServer(sequence="email_password_mfa", rejected=path)
+    server.rejected_status = status
+    prompt = Mock(return_value="001234")
+    result = run(server, monkeypatch, prompt, password_required=True)
+    assert result["ok"] is False
+    assert not server.email_code_requested
+    assert sum(p == path for _, p, _ in server.requests) == 1
+    prompt.assert_not_called()
+    server.phone.assert_not_called()
+
+
+def test_password_mode_requires_web_login_before_starting_a_session(monkeypatch):
+    new_session = Mock()
+    monkeypatch.setattr(oauth, "_new_codex_session", new_session)
+    result = oauth.collect_codex_oauth_tokens({"email": EMAIL}, web_password_login=True)
+    assert result["error"] == "web_password_login_requires_web_login"
+    new_session.assert_not_called()
