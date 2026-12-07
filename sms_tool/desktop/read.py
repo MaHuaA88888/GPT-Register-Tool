@@ -19,11 +19,11 @@ from pathlib import Path
 from typing import Any
 
 from ..phone import sms_providers
-from ..config import CFG, ConfigInput, RuntimeConfig, resolve_runtime_config
+from ..config import CFG, ConfigInput, resolve_runtime_config
 from ..mailbox.parsers import parse_mailbox_pool_line
 from ..kernel.account_terminal import mailbox_registration_status, read_retry_guard_dead_end_emails
 from ..kernel.native_loader import load_native_module
-from ..kernel.paths import PROJECT_ROOT, config_dir, resolve_config_file
+from ..kernel.paths import PROJECT_ROOT, mailbox_pool_files
 from ..kernel.promotion_states import promotion_marker_is_stale
 from ..kernel.sanitizer import sanitize
 from ..storage import (
@@ -710,9 +710,6 @@ def read_account(account_id: str = "", email: str = "", runtime_config: ConfigIn
     return _record_payload(row) if row else {}
 
 
-_MAILBOX_POOL_CANDIDATE_NAMES = ("hotmail.txt", "chatai_mailbox.txt", "chatai.txt")
-
-
 def _vendor_credentials(provider: str, runtime_config: ConfigInput = None) -> tuple[str, str, str]:
     """``(provider_key, api_key, endpoint)`` resolved from the config, not the caller.
 
@@ -772,9 +769,6 @@ def read_proxy_pool(
     return list_pool(config.data, lane=lane)
 
 
-_MAILBOX_POOL_GLOB = "*chatai*.txt"
-
-
 def read_mailbox_pool(
     runtime_config: ConfigInput = None,
     extra_files: tuple[str, ...] = (),
@@ -790,7 +784,7 @@ def read_mailbox_pool(
     root = Path(root_dir) if root_dir is not None else PROJECT_ROOT
     partial = read_retry_guard_dead_end_emails(config.data)
     files = []
-    for path in _known_mailbox_pool_files(config, extra_files, root, include_config_dir=root_dir is None):
+    for path in mailbox_pool_files(config.data, extra_files, root, include_config_dir=root_dir is None):
         files.append(
             {
                 "path": str(path),
@@ -809,48 +803,6 @@ def read_mailbox_pool(
         status = mailbox_registration_status(records.get(email), known_partial=email in partial)
         line.update(registration_status=status, registration_eligible=status == "unknown")
     return {"files": files}
-
-
-def _known_mailbox_pool_files(
-    config: RuntimeConfig,
-    extra_files,
-    root: Path,
-    include_config_dir: bool = True,
-) -> list[Path]:
-    paths: list[Path] = []
-    seen: set[str] = set()
-
-    def add(candidate) -> None:
-        raw = str(candidate or "").strip()
-        if not raw:
-            return
-        path = Path(raw).expanduser()
-        if not path.is_absolute():
-            path = root / path
-        if path.suffix.lower() != ".txt" or not path.is_file():
-            return
-        key = str(path).lower()
-        if key not in seen:
-            seen.add(key)
-            paths.append(path)
-
-    for candidate in extra_files or ():
-        add(candidate)
-    token_file = str((config.data.get("email_registration") or {}).get("token_file") or "").strip()
-    add(token_file or "mailbox_tokens.txt")
-    scan_roots = [root]
-    if include_config_dir:
-        add(resolve_config_file(token_file))
-        user_config = config_dir()
-        if user_config.resolve() != root.resolve():
-            scan_roots.append(user_config)
-    for scan_root in scan_roots:
-        for name in _MAILBOX_POOL_CANDIDATE_NAMES:
-            add(scan_root / name)
-        if scan_root.is_dir():
-            for path in sorted(scan_root.glob(_MAILBOX_POOL_GLOB)):
-                add(path)
-    return paths
 
 
 _ORIG_PARSE_MAILBOX_POOL_LINE = parse_mailbox_pool_line

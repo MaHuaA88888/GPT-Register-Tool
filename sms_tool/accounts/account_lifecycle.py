@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
+import uuid
+from glob import escape
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,9 +14,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from threading import Lock
 from typing import Any, Mapping, Iterable
 
-from ..config import ConfigInput, resolve_config_file, resolve_runtime_config
+from ..config import ConfigInput, resolve_runtime_config
 from ..storage import database_path
 from ..kernel.native_loader import load_native_module
+from ..kernel.paths import mailbox_pool_files, output_dir, project_path
 
 _NATIVE_ACCOUNT_LIFECYCLE = load_native_module(
     "sms-accounts-rs", "sms_accounts_rs.account_lifecycle", "RUST_ANYTHING_UNIT_ACCOUNT_LIFECYCLE"
@@ -80,80 +85,95 @@ class AccountLifecycle:
         if not email:
             raise ValueError("email is required")
         db = database_path(self.config)
-        removed_rows = 0
-        if db.exists():
-            import sqlite3
+        if not db.exists():
+            removed_lines, archived = self._delete_files(request, email, [])
+            return AccountDeleteResult(email, removed_lines, 0, archived)
 
-            with self._database_lock:
-                # `with sqlite3.connect(...)` is a TRANSACTION context manager,
-                # not a resource one: it commits/rolls back but never closes the
-                # connection, so every delete leaked a handle (and its file lock)
-                # until GC. `closing()` closes it; the inner `with conn:` keeps
-                # the commit-on-success / rollback-on-error behaviour.
-                with closing(sqlite3.connect(db)) as conn:
-                    with conn:
-                        cursor = conn.execute("DELETE FROM accounts WHERE lower(email)=lower(?)", (email,))
-                        removed_rows = max(0, int(cursor.rowcount or 0))
-                        if removed_rows == 0:
-                            # The WPF shell normalizes "@+" to "+@" (e.g.
-                            # "user@+tag@hotmail.com" -> "user+tag@hotmail.com") via
-                            # MailboxPoolFileStore.NormalizeEmailKey, but the database
-                            # may store the original "@+" form.  The normalization is
-                            # lossy (it splits "taghotmail.com" into "tag" + "hotmail.com"
-                            # and reassembles with a "." that wasn't there), so a
-                            # simple reverse doesn't work.  Fall back to a two-step
-                            # approach: use a LIKE prefix scan to find candidates, then
-                            # verify each candidate with _email_core (separator-
-                            # insensitive) before deleting — this prevents accidental
-                            # deletion of unrelated accounts that happen to share a
-                            # prefix.
-                            pattern = _email_fuzzy_pattern(email)
-                            if pattern:
-                                target_core = _email_core(email)
-                                candidate_rows = conn.execute(
-                                    "SELECT rowid, email FROM accounts WHERE lower(email) LIKE ? ESCAPE '\\'",
-                                    (pattern,),
-                                ).fetchall()
-                                doomed_ids = [row[0] for row in candidate_rows if _email_core(row[1]) == target_core]
-                                for rowid in doomed_ids:
-                                    conn.execute("DELETE FROM accounts WHERE rowid=?", (rowid,))
-                                removed_rows = len(doomed_ids)
+        import sqlite3
+
+        with self._database_lock, closing(sqlite3.connect(db)) as conn:
+            with conn:
+                rows = self._matching_database_rows(conn, email)
+                # Keep the index (and its session-file pointer) until file cleanup
+                # succeeds. A locked file must be reported, not silently orphaned.
+                removed_lines, archived = self._delete_files(request, email, rows)
+                conn.executemany("DELETE FROM accounts WHERE rowid=?", [(row[0],) for row in rows])
+        return AccountDeleteResult(email, removed_lines, len(rows), archived)
+
+    @staticmethod
+    def _matching_database_rows(conn, email):
+        rows = conn.execute(
+            "SELECT rowid, email, json_path FROM accounts WHERE lower(email)=lower(?)", (email,)
+        ).fetchall()
+        if not rows:
+            pattern = _email_fuzzy_pattern(email)
+            if pattern:
+                candidates = conn.execute(
+                    "SELECT rowid, email, json_path FROM accounts WHERE lower(email) LIKE ? ESCAPE '\\'",
+                    (pattern,),
+                ).fetchall()
+                rows = [row for row in candidates if _fuzzy_match(row[1], email)]
+        return rows
+
+    def _delete_files(self, request, email, rows):
+        archived = self._archive_sessions(email, rows) if request.include_session else ()
         removed_lines = 0
-        mailbox_files = tuple(request.mailbox_files) or self._configured_mailbox_files()
+        mailbox_files = dict.fromkeys((*request.mailbox_files, *self._configured_mailbox_files()))
         for raw_path in mailbox_files:
             path = Path(raw_path)
-            lock = self._mailbox_lock(path)
-            with lock:
+            with self._mailbox_lock(path):
                 if not path.is_file():
                     continue
-                lines = path.read_text(encoding="utf-8-sig").splitlines(keepends=True)
+                data = path.read_bytes()
+                lines = data.decode("utf-8-sig").splitlines(keepends=True)
                 kept = [line for line in lines if not self._mailbox_line_matches(line, email)]
-                removed_lines += len(lines) - len(kept)
                 if len(kept) != len(lines):
-                    path.write_text("".join(kept), encoding="utf-8")
-        archived: list[str] = []
-        if request.include_session:
-            sessions = Path(self.config.workflow("output").get("directory") or "sessions")
-            if not sessions.is_absolute():
-                sessions = Path(__file__).resolve().parent.parent / sessions
-            if sessions.is_dir():
-                # Sessions are named `session_{email with '+' stripped}_{ts}.json`,
-                # so one account's files share an exact filename prefix. Globbing
-                # that prefix instead of parsing every session file turns a
-                # ~797-file scan into a handful of opens per delete.
-                archive = sessions / "_deleted"
-                prefix = f"session_{email.replace('+', '').lower()}"
-                for path in sessions.glob(f"{prefix}_*.json"):
-                    try:
-                        value = json.loads(path.read_text(encoding="utf-8"))
-                        if isinstance(value, Mapping) and str(value.get("email") or "").lower() == email.lower():
-                            archive.mkdir(parents=True, exist_ok=True)
-                            target = archive / path.name
-                            path.replace(target)
-                            archived.append(str(target))
-                    except Exception:
-                        continue
-        return AccountDeleteResult(email, removed_lines, removed_rows, tuple(archived))
+                    updated = "".join(kept).encode("utf-8")
+                    if data.startswith(b"\xef\xbb\xbf"):
+                        updated = b"\xef\xbb\xbf" + updated
+                    self._replace_pool_file(path, updated)
+                    removed_lines += len(lines) - len(kept)
+        return removed_lines, tuple(archived)
+
+    @staticmethod
+    def _replace_pool_file(path, data):
+        # Publish a complete pool in one replace; readers never see a truncated
+        # file. Per-file locks in delete_many prevent lost concurrent deletions.
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=path.parent, prefix=path.name + ".", suffix=".tmp", delete=False
+            ) as handle:
+                temporary = Path(handle.name)
+                handle.write(data)
+            os.replace(temporary, path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
+    def _archive_sessions(self, email, rows):
+        sessions = output_dir(self.config.data)
+        candidates = {project_path(row[2]) for row in rows if str(row[2] or "").strip()}
+        # Use the indexed path for custom filenames and the default naming
+        # prefix for historical snapshots. Do not parse every unrelated session.
+        for address in {email, *(str(row[1]) for row in rows)}:
+            prefix = "session_" + escape(address.replace("+", "").lower())
+            candidates.update(sessions.glob(f"{prefix}_*.json"))
+        archived = []
+        for path in sorted(candidates):
+            if not path.is_file():
+                continue
+            value = json.loads(path.read_text(encoding="utf-8-sig"))
+            if not isinstance(value, Mapping) or not _fuzzy_match(str(value.get("email") or ""), email):
+                continue
+            archive = path.parent / "_deleted"
+            archive.mkdir(parents=True, exist_ok=True)
+            target = archive / path.name
+            if target.exists():
+                target = archive / f"{path.stem}_{uuid.uuid4().hex}{path.suffix}"
+            path.replace(target)
+            archived.append(str(target))
+        return tuple(archived)
 
     def _mailbox_lock(self, path: Path) -> Lock:
         key = str(path.resolve()).casefold()
@@ -161,41 +181,20 @@ class AccountLifecycle:
             return self._mailbox_locks.setdefault(key, Lock())
 
     def _configured_mailbox_files(self) -> tuple[str, ...]:
-        email_cfg = self.config.workflow("email_registration")
-        candidates: list[str] = []
-        for key in ("token_file", "mailbox_file", "chatai_mailbox_file"):
-            value = email_cfg.get(key)
-            if isinstance(value, str) and value.strip():
-                candidates.append(value.strip())
-        for value in email_cfg.get("pool_files", ()) if isinstance(email_cfg.get("pool_files"), (list, tuple)) else ():
-            if str(value).strip():
-                candidates.append(str(value).strip())
-        source = self.config.source
-        use_config_dir = source.name != "<injected>" and source.is_dir()
-        root = source.parent if source.name != "<injected>" else Path.cwd()
-        resolved: list[str] = []
-        for value in candidates:
-            path = Path(value).expanduser()
-            if path.is_absolute():
-                resolved.append(str(path))
-            elif use_config_dir:
-                resolved.append(str(resolve_config_file(value)))
-            else:
-                resolved.append(str(root / path))
-        return tuple(dict.fromkeys(resolved))
+        return tuple(str(path) for path in mailbox_pool_files(self.config.data, ()))
 
     @staticmethod
     def _mailbox_line_matches(line: str, email: str) -> bool:
-        normalized = line.strip()
-        if not normalized:
+        normalized = line.strip().lstrip("\ufeff")
+        if not normalized or normalized.startswith("#"):
             return False
-        prefix = email.casefold()
-        first = normalized.split("----", 1)[0].split("---", 1)[0].split("|", 1)[0].strip().casefold()
-        if first == prefix or first.startswith(prefix + "-"):
-            return True
-        # Also try a separator-insensitive match for the @+/+@ alias issue
-        # (see _email_fuzzy_pattern for the full explanation).
-        return _fuzzy_match(first, email.casefold())
+        first = normalized.split("----", 1)[0].split("---", 1)[0].split("|", 1)[0].strip()
+        if "://" in first:
+            scheme, address = first.split("://", 1)
+            if scheme.lower() not in {"cfworker", "smailr", "remail", "gmail"}:
+                return False
+            first = address
+        return _fuzzy_match(first, email)
 
 
 def _email_core(email: str) -> str:
@@ -211,8 +210,9 @@ def _email_core(email: str) -> str:
 
 
 def _fuzzy_match(stored: str, target: str) -> bool:
-    """Separator-insensitive comparison for the @+/+@ alias issue."""
-    return _email_core(stored) == _email_core(target)
+    """Exact addresses, with a narrow exception for the legacy @+ encoding."""
+    stored, target = stored.strip().casefold(), target.strip().casefold()
+    return stored == target or (("@+" in stored or "@+" in target) and _email_core(stored) == _email_core(target))
 
 
 def _email_fuzzy_pattern(email: str) -> str:

@@ -149,8 +149,42 @@ def _next_url_from_step_response(response, referer: str, auth_base: str) -> str:
     return ""
 
 
-def _extract_workspace_id(session, html: str, current_url: str) -> str:
-    """Extract a workspace id from auth cookies, query parameters, or SSR HTML."""
+def _workspace_id_from_payload(payload) -> str:
+    """Read workspace fields from an auth step or its documented session wrappers.
+
+    In particular, MFA and account selection can return the workspace list only
+    in ``oai-client-auth-session`` in their JSON response, not in the next page.
+    An arbitrary ``id`` outside a workspace list is not a workspace id.
+    """
+    pending = [payload]
+    for _ in range(16):
+        if not pending:
+            break
+        source = pending.pop(0)
+        if not isinstance(source, dict):
+            continue
+        for key in ("workspace_id", "workspaceId"):
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        workspaces = source.get("workspaces")
+        if isinstance(workspaces, list):
+            for item in workspaces:
+                value = item.get("id") if isinstance(item, dict) else None
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+        for key in ("oai-client-auth-session", "client_auth_session", "page", "payload"):
+            child = source.get(key)
+            if isinstance(child, dict):
+                pending.append(child)
+    return ""
+
+
+def _extract_workspace_id(session, html: str, current_url: str, *, payload=None) -> str:
+    """Read the current step's JSON first, then auth cookies, query or SSR HTML."""
+    workspace_id = _workspace_id_from_payload(payload)
+    if workspace_id:
+        return workspace_id
     cookies = getattr(session, "cookies", None)
     raw_values: list[str] = []
     if cookies is not None:
@@ -166,18 +200,12 @@ def _extract_workspace_id(session, html: str, current_url: str) -> str:
         for segment in raw.split(".")[:2]:
             try:
                 decoded = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
-                payload = json.loads(decoded.decode("utf-8"))
+                cookie_payload = json.loads(decoded.decode("utf-8"))
             except (ValueError, UnicodeError):
                 continue
-            if not isinstance(payload, dict):
-                continue
-            if payload.get("workspace_id"):
-                return str(payload["workspace_id"])
-            workspaces = payload.get("workspaces")
-            if isinstance(workspaces, list):
-                for entry in workspaces:
-                    if isinstance(entry, dict) and entry.get("id"):
-                        return str(entry["id"])
+            workspace_id = _workspace_id_from_payload(cookie_payload)
+            if workspace_id:
+                return workspace_id
     parsed = urlparse(current_url)
     if parsed.path.rstrip("/").startswith("/workspace"):
         query = parse_qs(parsed.query)
@@ -186,6 +214,12 @@ def _extract_workspace_id(session, html: str, current_url: str) -> str:
             if values and values[0]:
                 return str(values[0]).strip()
     clean = str(html or "").replace('\\"', '"')
+    try:
+        workspace_id = _workspace_id_from_payload(json.loads(clean))
+    except (ValueError, TypeError):
+        workspace_id = ""
+    if workspace_id:
+        return workspace_id
     for pattern in (_WORKSPACE_FIELD_RE, _WORKSPACES_FIRST_RE, _WORKSPACES_STREAM_RE):
         match = pattern.search(clean)
         if match:
@@ -193,7 +227,9 @@ def _extract_workspace_id(session, html: str, current_url: str) -> str:
     return ""
 
 
-def _select_callback_account(session, auth_base: str, current_url: str, html: str, base_headers: dict) -> str:
+def _select_callback_account(
+    session, auth_base: str, current_url: str, html: str, base_headers: dict, *, on_response=None
+) -> str:
     """Resolve ``/choose-an-account`` only when the page exposes a single session id."""
     ids = set(_SESSION_ID_RE.findall(html or ""))
     if len(ids) != 1:
@@ -236,12 +272,16 @@ def _select_callback_account(session, auth_base: str, current_url: str, html: st
     if getattr(response, "status_code", 0) not in (200, 201, 302, 303):
         emit(_LOGGER, "  Callback session select failed: HTTP %s", getattr(response, "status_code", 0))
         return ""
+    if on_response is not None:
+        on_response(response)
     return _next_url_from_step_response(response, current_url, auth_base)
 
 
-def _select_callback_workspace(session, auth_base: str, current_url: str, html: str, base_headers: dict) -> str:
+def _select_callback_workspace(
+    session, auth_base: str, current_url: str, html: str, base_headers: dict, *, payload=None, on_response=None
+) -> str:
     """Resolve ``/workspace`` or ``/consent`` interstitials in the callback chain."""
-    workspace_id = _extract_workspace_id(session, html, current_url)
+    workspace_id = _extract_workspace_id(session, html, current_url, payload=payload)
     if not workspace_id:
         emit(_LOGGER, "  Callback workspace select skipped: workspace_id not found")
         return ""
@@ -264,6 +304,8 @@ def _select_callback_workspace(session, auth_base: str, current_url: str, html: 
     if getattr(response, "status_code", 0) not in (200, 201, 302, 303):
         emit(_LOGGER, "  Callback workspace select failed: HTTP %s", getattr(response, "status_code", 0))
         return ""
+    if on_response is not None:
+        on_response(response)
     return _next_url_from_step_response(response, current_url, auth_base)
 
 

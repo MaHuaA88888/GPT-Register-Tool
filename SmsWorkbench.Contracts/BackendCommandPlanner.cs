@@ -240,7 +240,8 @@ namespace SmsWorkbench
             string credentialLine,
             IReadOnlyList<string> proxyPool,
             string? phoneSource = null,
-            string? tempDirectory = null)
+            string? tempDirectory = null,
+            bool webLoginFirst = false)
         {
             RequireArgument(credentialLine, nameof(credentialLine));
             // The backend owns parsing. Transport the raw line through a temporary
@@ -249,6 +250,7 @@ namespace SmsWorkbench
             {
                 "--one-click-sms", "--workers", "1", "--refresh-timeout", "60", "--single-sms-email-otp-stdin"
             };
+            if (webLoginFirst) args.Add("--single-sms-web-login");
             AppendPhoneSource(args, phoneSource);
             AppendProxyPool(args, proxyPool);
             string path = Path.Combine(TempDirectory(tempDirectory), UniqueTempFileName("single_sms_"));
@@ -256,7 +258,7 @@ namespace SmsWorkbench
             {
                 File.WriteAllText(path, credentialLine, Utf8NoBom);
                 args.AddRange(new[] { "--single-sms-file", path });
-                return new BackendCommandPlan("单次接码", args, TemporaryFiles: new[] { path });
+                return new BackendCommandPlan(webLoginFirst ? "单次接码（网页登录）" : "单次接码", args, TemporaryFiles: new[] { path });
             }
             catch
             {
@@ -630,7 +632,8 @@ namespace SmsWorkbench
         public static BackendCommandPlan CreateBatchDeleteAccounts(
             IReadOnlyList<string> emails,
             int workers = 4,
-            string? tempDirectory = null)
+            string? tempDirectory = null,
+            IReadOnlyList<string>? mailboxFiles = null)
         {
             List<string> targets = RequireEmails(emails);
             string emailFile = WriteEmailFile(tempDirectory, "delete_emails_", targets);
@@ -641,6 +644,11 @@ namespace SmsWorkbench
                 "--workers", Count(workers),
                 "--desktop-ipc",
             };
+            foreach (string path in (mailboxFiles ?? Array.Empty<string>())
+                .Where(path => !string.IsNullOrWhiteSpace(path))
+                .Select(path => path.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase))
+                args.AddRange(new[] { "--delete-mailbox-file", path });
             return new BackendCommandPlan(
                 "批量删除账号 (" + Count(targets.Count) + ")",
                 args,

@@ -14,6 +14,11 @@ def register(parser: argparse.ArgumentParser) -> None:
         help="Use one email---password----TOTP-secret line with --one-click-sms (password login, no mailbox selection)",
     )
     parser.add_argument(
+        "--single-sms-web-login",
+        action="store_true",
+        help="Complete ChatGPT web login before OAuth (requires --single-sms-file)",
+    )
+    parser.add_argument(
         "--single-sms-email-otp-stdin",
         action="store_true",
         help="Request manual email codes from the desktop through stdin (requires --single-sms-file)",

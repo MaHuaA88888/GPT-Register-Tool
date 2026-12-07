@@ -148,3 +148,59 @@ def resolve_config_file(value, default_name: str = "mailbox_tokens.txt") -> Path
         if legacy.exists():
             return legacy
     return preferred
+
+
+_MAILBOX_POOL_CANDIDATE_NAMES = ("hotmail.txt", "chatai_mailbox.txt", "chatai.txt")
+_MAILBOX_POOL_GLOB = "*chatai*.txt"
+
+
+def mailbox_pool_files(
+    config,
+    extra_files,
+    root: Path | None = None,
+    include_config_dir: bool = True,
+) -> list[Path]:
+    """Pool files shared by desktop listing and local account deletion."""
+    root = PROJECT_ROOT if root is None else Path(root)
+    paths: list[Path] = []
+    seen: set[str] = set()
+
+    def add(candidate) -> None:
+        raw = str(candidate or "").strip()
+        if not raw:
+            return
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            path = root / path
+        if path.suffix.lower() != ".txt" or not path.is_file():
+            return
+        key = str(path).lower()
+        if key not in seen:
+            seen.add(key)
+            paths.append(path)
+
+    for candidate in extra_files or ():
+        add(candidate)
+    token_file = str((config.get("email_registration") or {}).get("token_file") or "").strip()
+    add(token_file or "mailbox_tokens.txt")
+    scan_roots = [root]
+    if include_config_dir:
+        add(resolve_config_file(token_file))
+        email_cfg = config.get("email_registration") or {}
+        configured = [email_cfg.get(key) for key in ("mailbox_file", "chatai_mailbox_file")]
+        pool_files = email_cfg.get("pool_files", ())
+        if isinstance(pool_files, (list, tuple)):
+            configured.extend(pool_files)
+        for value in configured:
+            if str(value or "").strip():
+                add(resolve_config_file(value))
+        user_config = config_dir()
+        if user_config.resolve() != root.resolve():
+            scan_roots.append(user_config)
+    for scan_root in scan_roots:
+        for name in _MAILBOX_POOL_CANDIDATE_NAMES:
+            add(scan_root / name)
+        if scan_root.is_dir():
+            for path in sorted(scan_root.glob(_MAILBOX_POOL_GLOB)):
+                add(path)
+    return paths

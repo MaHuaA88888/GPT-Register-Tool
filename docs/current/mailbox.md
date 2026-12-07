@@ -102,6 +102,28 @@ address equality. Cancelling a lookup stops the operation. A ChatGPT login
 password and TOTP seed alone do not provide permission to read its iCloud inbox;
 single-account SMS uses the manual email-code prompt when required.
 
+## Local deletion
+
+“删除选中” cleans local mailbox pool entries and the SQLite account index, and
+archives matching session files under `_deleted`. It does not delete the remote
+mailbox or the remote account. `kernel/paths.py:mailbox_pool_files` owns discovery
+for both desktop reads and deletion, including the default config pool, legacy
+pool names and configured files. The desktop also passes the selected source
+paths; these supplement the configured pools rather than replacing them.
+
+Deletion recognizes provider URI prefixes and compares full email addresses.
+The compatibility comparison for malformed `@+` aliases is limited to that
+legacy form; punctuation in ordinary addresses remains significant. Pool writes
+use atomic replacement and preserve the surviving lines' encoding and endings.
+Session lookup uses the canonical output directory and indexed JSON path. A file
+cleanup failure leaves the account index available for a retry and is reported
+to the operator. Partial cleanup across multiple files is possible; this is not
+a transaction spanning files and SQLite.
+
+The desktop reports removed pool lines, database rows, archived sessions and
+per-record errors, then requests a full refresh. While a backend batch is active,
+the delete action asks the operator to finish or cancel that batch first.
+
 ## Proxy candidates
 
 `email_registration.mailbox_proxy_enabled` is the Settings checkbox

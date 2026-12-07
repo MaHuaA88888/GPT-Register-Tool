@@ -256,13 +256,21 @@ namespace SmsWorkbench.Views
 
         private async Task DeleteSelectedAsync(CancellationToken ct = default)
         {
+            if (backendTasks.IsRunning)
+            {
+                ShowThemedInfoDialog(Loc.T("运行中"), Loc.T("已有批次正在运行，请先取消或等待完成。"));
+                return;
+            }
             var selected = SelectedEmailRowsOrNotify(Loc.T("删除"));
             if (selected.Count == 0) return;
             if (!await ShowDeleteConfirmDialog(selected.Count)) return;
             try
             {
                 AccountDeleteResult result = await accountDelete
-                    .DeleteAsync(selected.Select(row => NormalizeEmailKey(row.Identifier)).ToList(), ct)
+                    .DeleteAsync(selected.Select(row => NormalizeEmailKey(row.Identifier)).ToList(), ct,
+                        selected.Select(row => row.SourcePath)
+                            .Where(path => path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+                            .Concat(new[] { GetChataiMailboxFilePath(), GetMailboxTokenFile() }).ToList())
                     .ConfigureAwait(true);
                 if (result.Failed > 0)
                 {
@@ -279,7 +287,7 @@ namespace SmsWorkbench.Views
             }
             finally
             {
-                RefreshPools();
+                await RefreshPoolsAsync(forceFull: true, ct: ct);
             }
         }
 

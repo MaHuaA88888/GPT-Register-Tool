@@ -7,6 +7,8 @@ import json
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import pytest
+
 from sms_tool.transport import http_utils
 from sms_tool.registration.handlers import RegistrationEmailWorkflow
 
@@ -142,6 +144,44 @@ def test_follow_continue_resolves_workspace_from_cookie_and_rejects_external_hos
         resp2 = http_utils._follow_continue_url(_Session(), "/start", {}, label="Create")
     assert resp2 is not None and resp2.url == "https://auth.test/consent"
     assert len(rec_evil.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"workspace_id": "ws-current"},
+        {"workspaces": [{"kind": "personal", "id": "ws-current"}]},
+        {"oai-client-auth-session": {"workspaces": [{"kind": "personal", "id": "ws-current"}]}},
+        {"client_auth_session": {"workspaces": [{"name": "Personal", "id": "ws-current"}]}},
+        {"page": {"type": "workspace", "payload": {"workspaces": [{"kind": "personal", "id": "ws-current"}]}}},
+    ],
+)
+def test_workspace_response_takes_precedence_over_stale_cookie_and_html(payload):
+    cookie = base64.urlsafe_b64encode(json.dumps({"workspaces": [{"id": "ws-stale"}]}).encode()).decode()
+    session = _Session({"oai-client-auth-session": cookie})
+    assert (
+        http_utils._extract_workspace_id(
+            session, '{"workspace_id":"ws-stale-html"}', "https://auth.test/workspace", payload=payload
+        )
+        == "ws-current"
+    )
+
+
+@pytest.mark.parametrize("source", ["cookie", "response"])
+def test_workspace_fallback_parses_nested_session_without_relying_on_field_order(source):
+    data = {"client_auth_session": {"workspaces": [{"kind": "personal", "id": "ws-nested"}]}}
+    encoded = base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+    session = _Session({"oai-client-auth-session": encoded + ".signature"} if source == "cookie" else {})
+    html = "<html></html>" if source == "cookie" else json.dumps(data)
+    assert http_utils._extract_workspace_id(session, html, "https://auth.test/workspace") == "ws-nested"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [None, [], "invalid", {"id": "session-not-workspace"}, {"workspaces": [None, {"id": False}, {"id": " "}]}],
+)
+def test_workspace_parser_does_not_invent_ids_from_unrelated_or_invalid_fields(payload):
+    assert http_utils._extract_workspace_id(_Session(), "", "https://auth.test/workspace", payload=payload) == ""
 
 
 def test_fetch_auth_session_reauthorizes_once_on_registration_disallowed():

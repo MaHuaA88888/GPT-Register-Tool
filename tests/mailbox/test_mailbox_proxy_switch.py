@@ -108,7 +108,9 @@ def test_icloud_snapshot_inbox_and_poll_bypass_all_proxies_when_disabled(local_m
     cfg = config(False, local.proxy)
     service = MailboxService.create(cfg)
     mailbox = MailboxAccount(
-        email="direct-mode@icloud.com", provider="icloud_url", token=local.url + "/api/v1/otp?token=synthetic-token"
+        email="sample-direct-mode@icloud.com",
+        provider="icloud_url",
+        token=local.url + "/api/v1/otp?token=synthetic-token",
     )
     monkeypatch.setattr(router, "email_otp_settle_seconds", lambda: 0)
     with runtime_config_scope(cfg):
@@ -125,7 +127,9 @@ def test_icloud_uses_configured_proxy_when_enabled(local_mail_and_proxy):
     local = local_mail_and_proxy
     service = MailboxService.create(config(True, local.proxy))
     mailbox = MailboxAccount(
-        email="proxy-mode@icloud.com", provider="icloud_url", token=local.url + "/api/v1/otp?token=synthetic-token"
+        email="sample-proxy-mode@icloud.com",
+        provider="icloud_url",
+        token=local.url + "/api/v1/otp?token=synthetic-token",
     )
     with pytest.raises(RuntimeError, match="HTTP 502"):
         service.fetch_messages(mailbox)

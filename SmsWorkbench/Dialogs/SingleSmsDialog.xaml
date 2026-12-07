@@ -8,6 +8,14 @@
   <StackPanel Margin="20">
     <TextBlock Text="{loc:Tr Key='输入已有账号，无需勾选账号列表。下一步选择接码国家和价格。'}"
                TextWrapping="Wrap" Foreground="{DynamicResource TextMain}" Margin="0,0,0,16"/>
+    <TextBlock Text="{loc:Tr Key='登录方式'}" Foreground="{DynamicResource TextMain}" Margin="0,0,0,6"/>
+    <ComboBox x:Name="LoginMode" SelectedIndex="0" MinHeight="36" Margin="0,0,0,8"
+              AutomationProperties.Name="{loc:Tr Key='登录方式'}">
+      <ComboBoxItem Content="{loc:Tr Key='原有授权登录'}"/>
+      <ComboBoxItem Content="{loc:Tr Key='网页登录后授权（参考 toSub2）'}"/>
+    </ComboBox>
+    <TextBlock Text="{loc:Tr Key='网页登录方式优先使用账号密码和 2FA；服务端仍要求邮箱验证时，请求发码后再输入验证码。'}"
+               TextWrapping="Wrap" Foreground="{DynamicResource TextSub}" Margin="0,0,0,16"/>
     <TextBlock Text="{loc:Tr Key='账号---密码----2FA密钥'}"
                Foreground="{DynamicResource TextMain}" Margin="0,0,0,6"/>
     <PasswordBox x:Name="CredentialInput" MaxLength="16384" MinHeight="36"

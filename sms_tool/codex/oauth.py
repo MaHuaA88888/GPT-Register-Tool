@@ -126,6 +126,7 @@ def refresh_codex_oauth_session(
     persist=True,
     password_login_only=False,
     email_otp_input=None,
+    web_login_first=False,
 ):
     if _is_terminal_account_data(data):
         return {
@@ -144,6 +145,7 @@ def refresh_codex_oauth_session(
         phone_probe_only=phone_probe_only,
         **({"password_login_only": True} if password_login_only else {}),
         **({"email_otp_input": email_otp_input} if email_otp_input is not None else {}),
+        **({"web_login_first": True} if web_login_first else {}),
     )
     if not result.get("ok"):
         return result
@@ -170,11 +172,23 @@ def collect_codex_oauth_tokens(
     browser_headless: bool | None = None,
     password_login_only=False,
     email_otp_input=None,
+    web_login_first=False,
 ):
     select_auth_fingerprint(rotate=True)
     email = str(data.get("email") or "").strip().lower()
     if not email:
         return {"ok": False, "mode": "codex_oauth_pkce", "error": "missing_email"}
+    if web_login_first:
+        from .web_login import collect_web_login_tokens
+
+        return collect_web_login_tokens(
+            data,
+            proxy=proxy,
+            timeout=timeout,
+            phone_pool=phone_pool,
+            phone_probe_only=phone_probe_only,
+            email_otp_input=email_otp_input,
+        )
     oauth = _new_oauth_request()
     if session is None or password_login_only:
         session = _new_codex_session(proxy=proxy, device_id="" if password_login_only else data.get("device_id", ""))

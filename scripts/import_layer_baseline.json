@@ -10,7 +10,7 @@
     "sms_tool -> sms_tool/store": 2,
     "sms_tool/accounts -> sms_tool": 14,
     "sms_tool/accounts -> sms_tool/codex": 2,
-    "sms_tool/accounts -> sms_tool/kernel": 19,
+    "sms_tool/accounts -> sms_tool/kernel": 20,
     "sms_tool/accounts -> sms_tool/mailbox": 3,
     "sms_tool/accounts -> sms_tool/observability": 1,
     "sms_tool/accounts -> sms_tool/providers": 1,
@@ -131,6 +131,6 @@
     "sms_tool/transport -> sms_tool/kernel": 8,
     "sms_tool/transport -> sms_tool/observability": 1
   },
-  "total_module_edges": 580,
+  "total_module_edges": 581,
   "type_only_edges": 13
 }

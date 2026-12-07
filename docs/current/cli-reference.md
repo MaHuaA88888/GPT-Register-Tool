@@ -47,6 +47,7 @@ are omitted.
 | `--cpa-api-token` | value | CPA API token, defaults to cpa/cpa_mode.api_token in config.json |
 | `--cpa-api-url` | value | CPA API base URL, defaults to cpa/cpa_mode.api_url in config.json |
 | `--delete-account` | — | Delete/archive one or more accounts through the lifecycle adapter |
+| `--delete-mailbox-file` | value | Additional local pool to clean during account deletion |
 | `--device-id` | value | oai-did (device UUID) for the UPI lane; derived from --session-token's account when omitted |
 | `--doctor` | — | Offline environment self-check (python/node/playwright/curl_cffi/config), then exit |
 | `--email` | value | Mailbox email address |
@@ -155,6 +156,9 @@ are omitted.
 | `--scan-relogin-mode` | choices: `auto`, `web_session`, `codex_oauth` | Relogin mode for --one-click-scan --quota-auto-relogin; auto tries RT, web session, protocol email-OTP, then Codex OAuth |
 | `--session-file` | value | Session JSON path for account and payment operations |
 | `--session-token` | value | ChatGPT __Secure-next-auth.session-token for the UPI lane. The Checkout is a same-site action: without the session cookies the access token was issued with it answers 400 unusual activity |
+| `--single-sms-email-otp-stdin` | — | Request manual email codes from the desktop through stdin (requires --single-sms-file) |
+| `--single-sms-file` | value | Use one email---password----TOTP-secret line with --one-click-sms (password login, no mailbox selection) |
+| `--single-sms-web-login` | — | Complete ChatGPT web login before OAuth (requires --single-sms-file) |
 | `--skip-team-eligibility-check` | — | Skip read-only team-1-month-free coupon pre-check before creating Team checkout link |
 | `--smailr-domain` | value | Smailr mailbox domain, default smailr.default_domain in config.json |
 | `--smsbower-country` | value | SMSBower country ID for phone registration (default: from config) |

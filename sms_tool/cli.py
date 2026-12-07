@@ -394,6 +394,8 @@ def main():
         parser.error("--single-sms-file requires --one-click-sms")
     if getattr(args, "single_sms_email_otp_stdin", False) and not getattr(args, "single_sms_file", None):
         parser.error("--single-sms-email-otp-stdin requires --single-sms-file")
+    if getattr(args, "single_sms_web_login", False) and not getattr(args, "single_sms_file", None):
+        parser.error("--single-sms-web-login requires --single-sms-file")
     if args.register_and_import:
         args.import_cpa = True
     _normalize_proxy_args(args)
@@ -413,7 +415,7 @@ def main():
             raise SystemExit("--delete-account requires --email or --email-file")
         lifecycle = AccountLifecycle(CFG)
         results = lifecycle.delete_many(
-            (AccountDeleteRequest(email) for email in emails),
+            (AccountDeleteRequest(email, mailbox_files=tuple(args.delete_mailbox_file)) for email in emails),
             workers=max(1, int(args.workers or 1)),
         )
         failures = sum(isinstance(result, Exception) for result in results)

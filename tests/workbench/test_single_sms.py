@@ -147,8 +147,10 @@ def test_desktop_single_sms_requests_manual_input_only_on_challenge(tmp_path, mo
     assert "manual-password" not in str(events) and SECRET not in str(events)
 
 
-def test_manual_sms_uses_supplied_credentials_without_selected_accounts(tmp_path, capsys):
+@pytest.mark.parametrize("web_login", [False, True])
+def test_manual_sms_uses_supplied_credentials_without_selected_accounts(tmp_path, capsys, web_login):
     args, ctx = arguments(tmp_path), context()
+    args.single_sms_web_login = web_login
     pool = Mock(phones=[object()], total_capacity=1)
     with (
         patch("sms_tool.phone.reuse.create_phone_pool", return_value=pool) as create_pool,
@@ -161,12 +163,24 @@ def test_manual_sms_uses_supplied_credentials_without_selected_accounts(tmp_path
     data = refresh.call_args.args[0]
     assert data == {"email": "user@example.test", "password": "manual-password", "totp_secret": SECRET}
     assert refresh.call_args.kwargs["password_login_only"] is True
+    assert refresh.call_args.kwargs.get("web_login_first", False) is web_login
     assert refresh.call_args.kwargs["force_email_otp_login"] is False
     assert refresh.call_args.kwargs["phone_pool"] is pool
     assert create_pool.call_args.kwargs["max_reuse_count"] == 1
     assert refresh.call_args.kwargs["json_path"].endswith(".json")
     output = capsys.readouterr().out
     assert SECRET not in output and "manual-password" not in output
+
+
+def test_web_login_mode_cannot_be_applied_to_an_account_batch(tmp_path):
+    args = arguments(tmp_path)
+    args.single_sms_file = None
+    args.single_sms_web_login = True
+    args.email = "user@example.test"
+    with patch("sms_tool.phone.reuse.create_phone_pool") as pool, pytest.raises(SystemExit) as caught:
+        one_click.one_click_sms(args, context())
+    assert caught.value.code == 2
+    pool.assert_not_called()
 
 
 def test_failed_manual_login_preserves_stored_credentials(tmp_path):

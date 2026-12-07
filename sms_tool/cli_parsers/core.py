@@ -153,11 +153,7 @@ def register(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--rebuild-sqlite", action="store_true", help="Rebuild SQLite account index from session JSON files"
     )
-    parser.add_argument(
-        "--delete-account",
-        action="store_true",
-        help="Delete/archive one or more accounts through the lifecycle adapter",
-    )
+    _register_delete_flags(parser)
     parser.add_argument(
         "--mailbox-pool-repaired",
         action="store_true",
@@ -209,4 +205,18 @@ def register(parser: argparse.ArgumentParser) -> None:
         type=int,
         default=None,
         help="Seconds to wait before sending another OTP to the same phone",
+    )
+
+
+def _register_delete_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--delete-account",
+        action="store_true",
+        help="Delete/archive one or more accounts through the lifecycle adapter",
+    )
+    parser.add_argument(
+        "--delete-mailbox-file",
+        action="append",
+        default=[],
+        help="Additional local pool to clean during account deletion",
     )

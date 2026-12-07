@@ -327,6 +327,26 @@
     "sms_tool/transport/tls_fingerprint.py -> sms_tool.config": {
       "reason": "deferred",
       "why": "``_section`` falls back to the live ``CFG`` only when a caller passes no config; importing ``sms_tool.config`` at module scope would resolve the config shards while ``sms_tool.transport.tls_fingerprint`` is imported by the registration package itself"
+    },
+    "sms_tool/codex/oauth.py -> sms_tool.codex.web_login": {
+      "reason": "deferred",
+      "why": "Single SMS web-login mode (2026-12-06): load the optional web-login orchestration only when explicitly selected; preserve the existing OAuth entry and persistence owner."
+    },
+    "sms_tool/codex/web_login.py -> sms_tool.codex.oauth": {
+      "reason": "cycle",
+      "why": "Resolve the existing OAuth protocol facade after module initialization; web_login is invoked by that facade and reuses its password/email/SMS adapters without a module-scope cycle."
+    },
+    "sms_tool/codex/web_login.py -> sms_tool.auth_flow": {
+      "reason": "deferred",
+      "why": "Reuse the existing TOTP challenge and login email-OTP dispatch owners only when the server requests the corresponding step; keep factor parsing, TOTP generation and email dispatch semantics centralized in the optional web-login path."
+    },
+    "sms_tool/codex/web_login.py -> sms_tool.auth_flow.password_step": {
+      "reason": "deferred",
+      "why": "Password-first web login (2026-12-06): inspect the transaction's sibling password form only when its initial route is email verification; reuse the existing form discriminator without loading password-probe dependencies for every OAuth task."
+    },
+    "sms_tool/codex/web_login.py -> sms_tool.transport.http_utils": {
+      "reason": "deferred",
+      "why": "Reuse the account/workspace selection owner at navigation boundaries in the optional web-login path; keep selection ambiguity checks and parsing centralized."
     }
   }
 }

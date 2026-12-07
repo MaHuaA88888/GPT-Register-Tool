@@ -69,9 +69,14 @@
     "sms_tool/cli.py -> sms_tool.storage": "startup",
     "sms_tool/codex/export.py -> concurrent.futures": "deferred",
     "sms_tool/codex/oauth.py -> sms_tool.auth_flow": "deferred",
+    "sms_tool/codex/oauth.py -> sms_tool.codex.web_login": "deferred",
     "sms_tool/codex/oauth_helpers.py -> sms_tool.mailbox.quarantine": "deferred",
     "sms_tool/codex/oauth_helpers.py -> sms_tool.mailbox.router": "deferred",
     "sms_tool/codex/phone.py -> sms_tool.phone.reuse": "deferred",
+    "sms_tool/codex/web_login.py -> sms_tool.auth_flow": "deferred",
+    "sms_tool/codex/web_login.py -> sms_tool.auth_flow.password_step": "deferred",
+    "sms_tool/codex/web_login.py -> sms_tool.codex.oauth": "cycle",
+    "sms_tool/codex/web_login.py -> sms_tool.transport.http_utils": "deferred",
     "sms_tool/commands/accounts.py -> sms_tool.accounts.account_health": "startup",
     "sms_tool/commands/accounts.py -> sms_tool.accounts.account_import": "startup",
     "sms_tool/commands/accounts.py -> sms_tool.accounts.account_liveness": "startup",
@@ -369,9 +374,10 @@
     "sms_tool/browser/nodriver_paypal.py": 4,
     "sms_tool/cli.py": 18,
     "sms_tool/codex/export.py": 1,
-    "sms_tool/codex/oauth.py": 1,
+    "sms_tool/codex/oauth.py": 2,
     "sms_tool/codex/oauth_helpers.py": 3,
     "sms_tool/codex/phone.py": 2,
+    "sms_tool/codex/web_login.py": 6,
     "sms_tool/commands/accounts.py": 16,
     "sms_tool/commands/cli_dispatch.py": 7,
     "sms_tool/commands/helpers.py": 3,
@@ -465,11 +471,11 @@
     "sms_tool/transport/tls_fingerprint.py": 2
   },
   "reasons": {
-    "cycle": 4,
-    "deferred": 207,
+    "cycle": 5,
+    "deferred": 211,
     "provider": 32,
     "startup": 103,
     "test-seam": 0
   },
-  "total": 448
+  "total": 455
 }

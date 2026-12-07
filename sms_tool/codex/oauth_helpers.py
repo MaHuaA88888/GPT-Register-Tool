@@ -486,7 +486,7 @@ def build_mailbox_from_data(data, *, has_credentials_fn, configured_pool_fn):
     return result
 
 
-def exchange_callback_impl(callback_url, oauth, proxy, *, new_session_fn, request_fn):
+def exchange_callback_impl(callback_url, oauth, proxy, *, new_session_fn, request_fn, session=None):
     parsed = urllib.parse.urlparse(callback_url)
     query = urllib.parse.parse_qs(parsed.query)
     code = (query.get("code") or [""])[0]
@@ -495,7 +495,9 @@ def exchange_callback_impl(callback_url, oauth, proxy, *, new_session_fn, reques
         raise RuntimeError("oauth_callback_missing_code")
     if state != oauth["state"]:
         raise RuntimeError("oauth_state_mismatch")
-    session = new_session_fn(proxy=proxy)
+    owns_session = session is None
+    if owns_session:
+        session = new_session_fn(proxy=proxy)
     try:
         response = request_fn(
             session,
@@ -516,7 +518,7 @@ def exchange_callback_impl(callback_url, oauth, proxy, *, new_session_fn, reques
         )
     finally:
         close_fn = getattr(session, "close", None)
-        if callable(close_fn):
+        if owns_session and callable(close_fn):
             close_fn()
     if response.status_code != 200:
         raise RuntimeError(f"oauth_token_exchange_failed:{response.status_code}:{response.text[:300]}")
@@ -526,7 +528,7 @@ def exchange_callback_impl(callback_url, oauth, proxy, *, new_session_fn, reques
     return body
 
 
-def follow_redirects_impl(session, start_url, max_redirects, *, request_fn):
+def follow_redirects_impl(session, start_url, max_redirects, *, request_fn, callback_predicate=_has_callback_code):
     current_url = absolute_url(endpoints.AUTH_BASE, start_url)
     response = None
     for _ in range(max_redirects):
@@ -574,7 +576,7 @@ def follow_redirects_impl(session, start_url, max_redirects, *, request_fn):
         if not location:
             return response, current_url
         current_url = urllib.parse.urljoin(current_url, location)
-        if _has_callback_code(current_url):
+        if callback_predicate(current_url):
             return response, current_url
     return response, current_url
 
@@ -778,23 +780,29 @@ def complete_email_otp_impl(
     with_sentinel_fn,
     next_url_fn,
     email_otp_input=None,
+    send_otp=True,
+    include_payload=False,
 ):
     mailbox = mailbox_from_data_fn(data) if email_otp_input is None else None
     if mailbox is None and email_otp_input is None:
         return {"ok": False, "mode": "codex_oauth_pkce", "error": "email_otp_required_missing_mailbox"}
     issued_after = int(time.time())
     if email_otp_input is not None:
-        sent = request_with_retry(
-            session,
-            "post",
-            endpoints.AUTH_BASE + "/api/accounts/email-otp/send",
-            headers=_oai_headers(did, {"Referer": current_url, "content-type": "application/json"}),
-            json={},
-            timeout=30,
-            attempts=1,
-            impersonate=auth_impersonate(),
+        sent = (
+            request_with_retry(
+                session,
+                "post",
+                endpoints.AUTH_BASE + "/api/accounts/email-otp/send",
+                headers=_oai_headers(did, {"Referer": current_url, "content-type": "application/json"}),
+                json={},
+                timeout=30,
+                attempts=1,
+                impersonate=auth_impersonate(),
+            )
+            if send_otp
+            else None
         )
-        if not 200 <= sent.status_code < 300:
+        if sent is not None and not 200 <= sent.status_code < 300:
             return {"ok": False, "error": f"email_otp_send_failed:{sent.status_code}"}
         code = str(email_otp_input() or "").strip()
         if len(code) != 6 or not code.isascii() or not code.isdigit():
@@ -836,7 +844,10 @@ def complete_email_otp_impl(
             "error": f"email_otp_validate_failed:{validate.status_code}",
             **({"body": validate.text[:300]} if email_otp_input is None else {}),
         }
-    return {"ok": True, "next_url": next_url_fn(validate)}
+    result = {"ok": True, "next_url": next_url_fn(validate)}
+    if include_payload:
+        result["data"] = validate.json()
+    return result
 
 
 def select_workspace_impl(

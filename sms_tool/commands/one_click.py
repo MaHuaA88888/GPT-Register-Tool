@@ -88,6 +88,10 @@ def one_click_sms(args: Any, ctx: OneClickCommandContext) -> None:
 
     single_input = None
     single_path = getattr(args, "single_sms_file", None)
+    web_login_first = bool(getattr(args, "single_sms_web_login", False))
+    if web_login_first and not single_path:
+        safe_print("[Error] 网页登录方式仅适用于单次接码。")
+        raise SystemExit(2)
     if getattr(args, "single_sms_email_otp_stdin", False) and not single_path:
         safe_print("[Error] 手动输入邮箱验证码仅适用于单次接码。")
         raise SystemExit(2)
@@ -201,7 +205,13 @@ def one_click_sms(args: Any, ctx: OneClickCommandContext) -> None:
                 batch_id=batch_id,
                 stage=stage,
                 email=email,
-                detail="建立 OAuth 授权会话，按服务端要求登录与验证" if single_input else "执行 OAuth 与邮箱验证码流程",
+                detail=(
+                    "先完成网页登录，再继续 OAuth 授权"
+                    if web_login_first
+                    else "建立 OAuth 授权会话，按服务端要求登录与验证"
+                )
+                if single_input
+                else "执行 OAuth 与邮箱验证码流程",
             )
             result = refresh_codex_oauth_session(
                 data,
@@ -211,6 +221,7 @@ def one_click_sms(args: Any, ctx: OneClickCommandContext) -> None:
                 force_email_otp_login=not bool(single_input),
                 phone_pool=phone_pool,
                 **({"password_login_only": True} if single_input else {}),
+                **({"web_login_first": True} if web_login_first else {}),
                 **(
                     {"email_otp_input": manual_email_otp}
                     if single_input and getattr(args, "single_sms_email_otp_stdin", False)

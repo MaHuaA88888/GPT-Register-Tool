@@ -35,7 +35,8 @@ namespace SmsWorkbench.Views
             var plan = BackendCommandPlanner.CreateSingleSms(
                 dialog.CredentialLine,
                 GetRegistrationProxyPool(),
-                SmsProviderCatalog.Resolve(settingsService.GetString("phone_reuse.source")).Key);
+                SmsProviderCatalog.Resolve(settingsService.GetString("phone_reuse.source")).Key,
+                webLoginFirst: dialog.WebLoginFirst);
             RunBackend(plan);
         }
     }
