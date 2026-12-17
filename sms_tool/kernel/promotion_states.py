@@ -14,6 +14,9 @@ remains as a compatibility re-export shell.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 PROMOTION_STATE_TRIAL_ELIGIBLE = "trial_eligible"
 PROMOTION_STATE_SUBSCRIBED = "subscribed"
 PROMOTION_STATE_FREE = "free"
@@ -29,6 +32,54 @@ AUTH_INVALID_LABEL = "AT失效"
 # shared across account_promotion (read-only coupon probe), checkout_contract,
 # and pay_link/team_trial (hosted checkout link extraction).
 TEAM_TRIAL_CAMPAIGN_ID = "team-1-month-free"
+
+
+def promotion_offer_state(evidence: Mapping[str, Any], *, team: bool, fallback: str) -> str:
+    """An offer's own verdict; an unsuccessful Team probe is not 'no offer'."""
+    if evidence.get("ok") is False:
+        return (
+            PROMOTION_STATE_AUTH_INVALID if fallback == PROMOTION_STATE_AUTH_INVALID else PROMOTION_STATE_PROBE_FAILED
+        )
+    if not team and evidence.get("has_active_subscription"):
+        return PROMOTION_STATE_SUBSCRIBED
+    coupon = evidence.get("team_coupon" if team else "coupon")
+    coupon = coupon if isinstance(coupon, Mapping) else {}
+    if coupon.get("ok") is False:
+        return PROMOTION_STATE_AUTH_INVALID if str(coupon.get("status_code")) == "401" else PROMOTION_STATE_PROBE_FAILED
+    prefix = "team_trial" if team else "coupon"
+    state = str(coupon.get("coupon_state") or evidence.get(f"{prefix}_state") or "").strip().lower()
+    if coupon.get("coupon_redeemed") or evidence.get(f"{prefix}_redeemed"):
+        return PROMOTION_STATE_FREE
+    if state == "eligible":
+        return PROMOTION_STATE_TRIAL_ELIGIBLE
+    if state in {"not_eligible", "ineligible", "redeemed", "expired"}:
+        return PROMOTION_STATE_FREE
+    if coupon or state:
+        return PROMOTION_STATE_UNKNOWN
+    eligible_key = "team_trial_eligible" if team else "plus_trial_eligible"
+    if evidence.get(eligible_key) is True:
+        return PROMOTION_STATE_TRIAL_ELIGIBLE
+    if not team:
+        if evidence.get(eligible_key) is False:
+            return PROMOTION_STATE_FREE
+        if fallback in {PROMOTION_STATE_FREE, PROMOTION_STATE_SUBSCRIBED}:
+            return fallback
+    if fallback in {PROMOTION_STATE_AUTH_INVALID, PROMOTION_STATE_PROBE_FAILED}:
+        return fallback
+    return PROMOTION_STATE_UNKNOWN
+
+
+def promotion_offer_description(state: str, *, team: bool) -> str:
+    """Shared wording for the account grid, batch dialog and registration log."""
+    descriptions = {
+        PROMOTION_STATE_FREE: "无优惠",
+        PROMOTION_STATE_SUBSCRIBED: "已订阅",
+        PROMOTION_STATE_AUTH_INVALID: "AT失效",
+        PROMOTION_STATE_PROBE_FAILED: "检测失败",
+        PROMOTION_STATE_UNKNOWN: "未确定",
+        PROMOTION_STATE_TRIAL_ELIGIBLE: "可试用Team(5席)" if team else "可试用Plus",
+    }
+    return descriptions.get(state, descriptions[PROMOTION_STATE_UNKNOWN])
 
 
 def promotion_marker_is_stale(
@@ -63,5 +114,7 @@ __all__ = [
     "PROMOTION_STATE_UNKNOWN",
     "AUTH_INVALID_LABEL",
     "TEAM_TRIAL_CAMPAIGN_ID",
+    "promotion_offer_state",
+    "promotion_offer_description",
     "promotion_marker_is_stale",
 ]

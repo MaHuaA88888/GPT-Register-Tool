@@ -361,6 +361,11 @@ def check_registered_promotions(
     team_trial_eligible = _safe_int(report.get("team_trial_eligible"), 0)
     report["trial_eligible"] = trial_eligible
     report["team_trial_eligible"] = team_trial_eligible
+    if not results and not report.get("ok"):
+        error = str(sanitize(report.get("error") or "No account results; check the run log"))
+        safe_print(f"[!] Promotion check not completed: {error}")
+        logger.warning("promotion check not completed: %s", error)
+        return report
     safe_print(
         "[*] Promotion check: "
         f"success={_safe_int(report.get('success'), 0)}/{_safe_int(report.get('total'), 0)} "
@@ -377,7 +382,7 @@ def check_registered_promotions(
         if not isinstance(item, dict):
             continue
         email = str(item.get("email") or "").strip()
-        label = str(item.get("promotion_status") or "检测失败").strip()
+        label = str(item.get("promotion_display") or item.get("promotion_status") or "检测失败").strip()
         safe_print(f"    {mask_account(email)}: {label}")
     return report
 
@@ -1055,7 +1060,8 @@ def save_registration_results(
             safe_print(
                 "[*] Promotion check (immediate, per account): "
                 f"success={promotion_report['success']}/{promotion_report['total']} "
-                f"trial_eligible={promotion_report['trial_eligible']}"
+                f"trial_eligible={promotion_report['trial_eligible']} "
+                f"team_trial_eligible={promotion_report['team_trial_eligible']}"
             )
 
     if getattr(args, "import_cpa", False):

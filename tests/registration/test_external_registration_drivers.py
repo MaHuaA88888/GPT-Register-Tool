@@ -1527,6 +1527,7 @@ class ExternalRegistrationDriverTests(unittest.TestCase):
         #    proxy_affinity.country so fingerprint geo matches the browser locale.
         self.assertEqual(identity.get("geo_country"), "JP")
         self.assertEqual(identity.get("proxy_affinity", {}).get("country"), "JP")
+        self.assertEqual(result["registration_country"], "JP")
         # Top-level auth_fingerprint_profile now reflects the browser label.
         self.assertEqual(result["auth_fingerprint_profile"], identity["browser_fingerprint_profile"])
 

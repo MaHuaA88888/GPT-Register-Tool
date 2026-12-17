@@ -12,13 +12,15 @@ namespace SmsWorkbench.Dialogs
             string summaryLine,
             List<Dictionary<string, object>> noRtRows,
             string noRtSectionTitle,
-            List<Dictionary<string, object>> rtRows)
+            List<Dictionary<string, object>> rtRows,
+            string emptyMessage = "",
+            bool incomplete = false)
         {
             InitializeComponent();
             WindowThemeService.Attach(this);
             Owner = owner;
             Title = Loc.F("{0}结果", title);
-            HeaderTitleTextBlock.Text = Loc.F("{0}完成", title);
+            HeaderTitleTextBlock.Text = Loc.F(incomplete ? "{0}未完成" : "{0}完成", title);
             SummaryTextBlock.Text = summaryLine;
 
             if (noRtRows.Count > 0)
@@ -33,7 +35,8 @@ namespace SmsWorkbench.Dialogs
             {
                 var emptyText = new TextBlock
                 {
-                    Text = Loc.F("没有可展示的{0}明细。", title),
+                    Text = emptyMessage.Length > 0 ? emptyMessage : Loc.F("没有可展示的{0}明细。", title),
+                    TextWrapping = TextWrapping.Wrap,
                 };
                 emptyText.SetResourceReference(TextBlock.ForegroundProperty, "TextSub");
                 BodyStackPanel.Children.Add(emptyText);

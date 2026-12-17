@@ -14,6 +14,8 @@ import time
 from http.cookiejar import Cookie
 from typing import Any, Callable, Mapping
 
+from .auth_stages import resolve_registration_country
+
 # 拥有 access_token 且停在这些状态上的 checkpoint 可以跳过邮箱/OTP 阶段续跑。
 RESUMABLE_STATES = frozenset({"at_probe_pending", "at_probe_transport_unknown"})
 SESSION_PENDING_STATE = "auth_session_pending"
@@ -106,6 +108,7 @@ def build_checkpoint_payload(runtime: Any, mailbox_snapshot: Callable[[], dict])
         "auth_session": s.auth_body,
         "mailbox": mailbox_snapshot(),
         "registration_mode": s.registration_mode,
+        "registration_country": resolve_registration_country(s),
         "create_ok": s.create_ok and not s.existing_account,
         "create_account_continue_url": _extract_continue_url(getattr(s, "create_data", None)),
         "has_nextauth_session": has_nextauth_session_cookie(cookies),
@@ -177,6 +180,7 @@ def apply_resume_payload(runtime: Any, payload: Mapping[str, Any]) -> None:
     s.auth_body = payload.get("auth_session") if isinstance(payload.get("auth_session"), dict) else {}
     s.auth_session = {"cookie_header": str(payload.get("cookie_header") or "")}
     s.registration_mode = str(payload.get("registration_mode") or "passwordless")
+    s.registration_country = str(payload.get("registration_country") or "")
     s.create_ok = True
     saved_continue_url = str(payload.get("create_account_continue_url") or "").strip()
     if saved_continue_url and not s.create_data:

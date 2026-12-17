@@ -106,6 +106,7 @@ namespace SmsWorkbench.Services
                 RawLine = BackendJson.GetString(data, "id"),
                 MailboxProvider = provider
             };
+            row.PromotionBadges = AccountStatusInterpreter.ReadPromotionBadges(data, row);
             return row;
         }
 

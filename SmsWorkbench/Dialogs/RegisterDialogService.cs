@@ -1,7 +1,7 @@
 namespace SmsWorkbench.Dialogs
 {
     /// <summary>
-    /// The three option dialogs the register/scan actions open.
+    /// The option dialogs for registration and account checks.
     /// </summary>
     public interface IRegisterDialogService
     {
@@ -17,6 +17,9 @@ namespace SmsWorkbench.Dialogs
 
         /// <summary>Account-scan options; null on cancel.</summary>
         ScanOptions? ShowScanOptions(Window owner, int accountCount);
+
+        /// <summary>Promotion concurrency options; null on cancel.</summary>
+        PromotionCheckOptions? ShowPromotionOptions(Window owner, int accountCount);
     }
 
     public sealed class RegisterDialogService : IRegisterDialogService
@@ -72,6 +75,12 @@ namespace SmsWorkbench.Dialogs
         public ScanOptions? ShowScanOptions(Window owner, int accountCount)
         {
             var dialog = new ScanOptionsDialog(owner, accountCount);
+            return dialog.ShowDialog() == true ? dialog.SelectedOptions : null;
+        }
+
+        public PromotionCheckOptions? ShowPromotionOptions(Window owner, int accountCount)
+        {
+            var dialog = new PromotionOptionsDialog(owner, accountCount);
             return dialog.ShowDialog() == true ? dialog.SelectedOptions : null;
         }
     }

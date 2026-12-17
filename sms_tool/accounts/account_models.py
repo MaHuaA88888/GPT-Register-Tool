@@ -65,6 +65,7 @@ class AccountSessionModel:
     register_method: str = "unknown"
     session_type: str = "unknown"
     plan_type: str = "unknown"
+    registration_country: str = ""
     password: str = field(default="", repr=False)
     device_id: str = ""
     credentials: SessionCredentials = field(default_factory=SessionCredentials, repr=False)
@@ -145,6 +146,7 @@ class AccountSessionModel:
             register_method=_text(value.get("register_method") or "unknown").lower(),
             session_type=_text(value.get("session_type") or "unknown").lower(),
             plan_type=resolved_plan_type,
+            registration_country=_text(value.get("registration_country")),
             password=_text(value.get("password")),
             device_id=_text(value.get("device_id")),
             credentials=credentials,
@@ -172,6 +174,7 @@ class AccountSessionModel:
                 "register_method": self.register_method,
                 "session_type": self.session_type,
                 "plan_type": self.plan_type,
+                "registration_country": self.registration_country,
                 "password": self.password,
                 "device_id": self.device_id,
                 "access_token": self.credentials.access_token,
@@ -198,6 +201,7 @@ class AccountSessionModel:
             "register_method": self.register_method,
             "session_type": self.session_type,
             "plan_type": self.plan_type,
+            "registration_country": self.registration_country,
             "mailbox": {
                 "email": self.mailbox.email,
                 "provider": self.mailbox.provider,

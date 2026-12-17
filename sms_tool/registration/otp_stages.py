@@ -282,30 +282,33 @@ def wait_email_otp(workflow: RegistrationWorkflow) -> None:
     # operator's OTP timeout/resend settings instead of silently replacing the
     # whole section with defaults.
     s.email_cfg = dict(email_cfg) if isinstance(email_cfg, MappingABC) else {}
-    # P0-1 判据 B：事务里还挂着 ``passwordless_email_otp_send_pending``
-    # ⇒ 服务端**没有完成**派发 ⇒ 这一轮**不可能**拿到码。实测 6/6 超时的
-    # run 都停在这个形状上（15 个拿到码的一个都没有），所以直接止损，
-    # 不去烧满 300s 轮询。
-    #
-    # 单独一个错误名而不是给 ``email_otp_poll_timeout`` 加后缀：这条路径
-    # **根本没轮询**，说「poll timeout」会让日志撒谎。
-    if otp_dispatch_verdict(s.otp_send_dump) == "stuck" and _reference_lane_polls_anyway(workflow):
-        # 2026-10-12 lane5：三个被本判据止损的地址，邮箱里**都**收到了验证码邮件
-        # （04:41–04:42），而此时 ``user/register`` 已 200、地址已被消耗。参考项目
-        # 从不读这个标记，发完 OTP 直接轮询邮箱。lane 下 pending 因此不是「码不会来」
-        # 的证据，照常轮询；标记仍留在 dump 里供超时归因。
-        _emit(_LOGGER, "  Email OTP send still shows pending; reference lane polls the mailbox anyway")
-    elif otp_dispatch_verdict(s.otp_send_dump) == "stuck":
-        # 事务臂判据（F3，2026-10-08）：本 run 走密码泳道、而 dump 显示服务端把这次
-        # 注册架在了 passwordless 验证臂上。这是**事务臂**证据，不是出口证据 ——
-        # 换出口改不了服务端选臂，所以错误串带 ``arm_mismatch`` 后缀，
-        # ``registration_pulse._is_otp_ban_signal`` 据此不把它算作派发侧封禁。
-        arm_mismatch = workflow._password_lane_active() and passwordless_arm_armed(s.otp_send_dump)
-        reason = (
-            "the server armed a passwordless arm on the password lane" if arm_mismatch else "skipping the mailbox poll"
-        )
-        _emit(_LOGGER, "  Email OTP send is still pending on the server; %s", reason)
-        workflow._abort(f"email_otp_send_stuck:{OTP_ARM_MISMATCH_MARKER}" if arm_mismatch else "email_otp_send_stuck")
+    if otp_dispatch_verdict(s.otp_send_dump) == "stuck":
+        password_lane = workflow._password_lane_active()
+        arm_mismatch = password_lane and passwordless_arm_armed(s.otp_send_dump)
+        if _reference_lane_polls_anyway(workflow):
+            _emit(_LOGGER, "  Email OTP send still shows pending; reference lane polls the mailbox anyway")
+        elif password_lane and getattr(s.reg_response, "status_code", 0) == 200 and not arm_mismatch:
+            # Delivered OTPs were confirmed with pending=true after user/register
+            # and the subsequent send both returned 200. The pending flag alone
+            # cannot rule out delivery. Keep the dump for diagnostics and use the
+            # normal bounded poll; validate_email_otp still verifies the code.
+            _emit(
+                _LOGGER,
+                "  Email OTP send still shows pending after accepted password registration; "
+                "polling the mailbox within the configured timeout",
+            )
+        else:
+            # A confirmed transaction-arm mismatch keeps its separate diagnosis.
+            # This branch never polls, so it must not report a poll timeout.
+            reason = (
+                "the server armed a passwordless arm on the password lane"
+                if arm_mismatch
+                else "skipping the mailbox poll"
+            )
+            _emit(_LOGGER, "  Email OTP send is still pending on the server; %s", reason)
+            workflow._abort(
+                f"email_otp_send_stuck:{OTP_ARM_MISMATCH_MARKER}" if arm_mismatch else "email_otp_send_stuck"
+            )
     s.email_code = r.otp_poll.poll(
         s.mailbox,
         subject_keyword=r.otp_poll.subject_keywords,
@@ -340,13 +343,14 @@ def _otp_timeout_error(workflow: RegistrationWorkflow) -> str:
     里的 ``otp_poll_timeout`` 命中 ``email_otp_poll_timeout``），于是把两种
     完全不同的根因混为一谈。
 
-    走到这里说明**已经轮询过**（判据 B 在 ``wait_email_otp`` 里拦掉了
-    「服务端没派发」那种），所以只剩两种可能：
+    走到这里说明**已经轮询过**。已接受的密码注册即使仍显示 pending 也会
+    等待邮箱，因为该标记不能证明邮件未送达；这种情况仍不能归因到邮箱侧。
+    超时分成两种情况：
 
     * ``mailbox_side_no_code`` —— dump 可读且没有挂起键（服务端侧发码事务
       走完了），但整个轮询窗口内**邮箱侧没有产出可用验证码**（**邮箱侧**，
       与出口无关，不该触发封禁暂停）；
-    * 裸名 —— dump 不可用，**没有证据**，回落到旧行为（算派发侧）：
+    * 裸名 —— dump 不可用或仍显示 pending，**没有完成派发的证据**，回落到旧行为（算派发侧）：
       没有证据时宁可多停 60s，也不要让一整轮撞在被封的出口上。
 
     🔴 **2026-09-16 改名（原 ``code_not_delivered``）**：那个名字在撒谎。

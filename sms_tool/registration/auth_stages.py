@@ -1,4 +1,4 @@
-"""Auth stages: signin/authorize handshake and password-lane predicates.
+"""Auth stages: signin/authorize handshake, country evidence and password predicates.
 
 Split out of ``registration_handlers`` on 2026-10-24. ``auth_flow`` is the wire
 stage; the two predicates are here because that stage and the register stages
@@ -17,7 +17,8 @@ import logging
 import time
 from typing import TYPE_CHECKING
 
-from ..transport.auth_state import signup_lane_verdict
+from ..transport.auth_state import auth_country_hint, signup_lane_verdict
+from ..proxy.entry import infer_proxy_country
 from ..kernel.failure_registry import PASSWORD_CLAIMED_MARKER
 from ..observability.operator_output import emit as _emit
 from . import concurrency as _registration_concurrency
@@ -27,11 +28,31 @@ from .protocol_helpers import _safe_float, _safe_int
 from .state import RegistrationState
 
 if TYPE_CHECKING:
-    pass
+    from .runtime import RegistrationRuntimeState
 
 _LOGGER = logging.getLogger(__name__)
 
-__all__ = ["auth_flow", "password_lane_active", "with_password_claim"]
+__all__ = ["auth_flow", "password_lane_active", "resolve_registration_country", "with_password_claim"]
+
+
+def resolve_registration_country(runtime: RegistrationRuntimeState) -> str:
+    """Registration-country evidence shared by results and resumable checkpoints.
+
+    Prefer saved registration evidence, then server hints, then proxy hints.
+    Fingerprint defaults and batch preflight probes do not establish the country
+    of this registration. No extra network request is made here.
+    """
+    return (
+        runtime.registration_country
+        or auth_country_hint(
+            runtime.reg_data,
+            runtime.signup_dump,
+            runtime.otp_data,
+            runtime.otp_send_dump,
+            runtime.create_data,
+        )
+        or infer_proxy_country(runtime.proxy)
+    )
 
 
 def with_password_claim(workflow, error: str) -> str:

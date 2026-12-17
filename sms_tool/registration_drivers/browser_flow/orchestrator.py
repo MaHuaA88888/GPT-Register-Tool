@@ -814,7 +814,7 @@ def _finalize_browser_registration(
         totp_secret=totp_secret,
         twofa_enrollment=twofa_result,
         registration_success_basis=registration_success_basis,
-        registration_country=proxy_entry.infer_proxy_country(proxy or ""),
+        registration_country=geo_cc or proxy_entry.infer_proxy_country(proxy or ""),
         registration_warning=dom_fields._safe_text(warning),
         post_registration_ready=success,
         mailbox_snapshot=registration_outcome._mailbox_snapshot(mailbox),

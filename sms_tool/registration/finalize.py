@@ -19,13 +19,13 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
-from ..proxy import entry as _proxy_entry
 from . import checkpoint as registration_checkpoint
 from ..observability import token_telemetry as _token_telemetry
 from ..transport.auth_headers import current_auth_fingerprint
 from ..codex.oauth import collect_codex_oauth_tokens
 from ..observability.operator_output import emit as _emit
 from .outcome import needs_manual_session_recovery
+from .auth_stages import resolve_registration_country
 from .result import build_registration_result, record_failed_mailbox_purchase
 from .retry_guard import RegistrationRetryGuard
 from .state import RegistrationState
@@ -271,7 +271,7 @@ def finalize(workflow: RegistrationWorkflow) -> dict[str, Any]:
         totp_secret=s.totp_secret or "",
         twofa_enrollment=s.twofa_result or {"ok": False, "reason": "skipped"},
         registration_success_basis="at_http_200" if s.success else "",
-        registration_country=_proxy_entry.infer_proxy_country(s.proxy),
+        registration_country=resolve_registration_country(s),
         registration_warning=s.registration_warning,
         post_registration_ready=s.post_registration_ready,
         mailbox_snapshot=r._mailbox_snapshot(s.mailbox),

@@ -40,6 +40,7 @@
     <PackageReference Include="Serilog.Extensions.Hosting" />
     <PackageReference Include="Serilog.Sinks.Async" />
     <PackageReference Include="Serilog.Sinks.File" />
+    <PackageReference Include="System.Text.Json" />
     <PackageReference Include="WPF-UI" />
   </ItemGroup>
 </Project>

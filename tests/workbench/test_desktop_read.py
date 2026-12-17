@@ -2,6 +2,8 @@ import base64
 import json
 from pathlib import Path
 
+import pytest
+
 from sms_tool.desktop.read import (
     _mailbox_line,
     create_account_file,
@@ -613,3 +615,52 @@ def test_identity_payload_reports_unbound_without_a_recorded_exit(tmp_path):
     assert identity["bound"] is False
     assert identity["proxy_host"] == ""
     assert identity["proxy_pool_index"] == -1
+
+
+@pytest.mark.parametrize("include_session", [True, False])
+def test_blank_registration_country_uses_saved_affinity_in_grid_and_detail(tmp_path, include_session):
+    from sms_tool.storage import get_account_record
+
+    session = json.loads(json.dumps(_IDENTITY_SESSION))
+    session["registration_country"] = ""
+    assert upsert_account(session, runtime_config=_config(tmp_path))
+
+    row = read_accounts(_config(tmp_path), include_session=include_session)[0]
+    detail = read_account(email=session["email"], runtime_config=_config(tmp_path))
+
+    assert row["registration_country"] == "IN"
+    assert detail["identity"]["registration_country"] == "IN"
+    # Display fallback is read-only and does not rewrite the original account.
+    assert get_account_record(session["email"], runtime_config=_config(tmp_path))["registration_country"] == ""
+
+
+@pytest.mark.parametrize("include_session", [True, False])
+@pytest.mark.parametrize("column_country, expected", [("", "JP"), ("GB", "GB")])
+def test_registration_country_column_then_saved_snapshot_win_over_affinity(column_country, expected, include_session):
+    from sms_tool.desktop.read import _record_payload
+
+    record = {
+        "registration_country": column_country,
+        "raw_json": json.dumps(
+            {
+                "registration_country": "JP",
+                "identity_context": {"proxy_affinity": {"country": "US"}},
+            }
+        ),
+    }
+
+    row = _record_payload(record, include_session=include_session)
+
+    assert row["registration_country"] == expected
+    assert row["identity"]["registration_country"] == expected
+
+
+def test_registration_country_stays_unknown_without_saved_evidence():
+    from sms_tool.desktop.read import _record_payload
+
+    row = _record_payload(
+        {"raw_json": json.dumps({"proxy_audit": {"actual_country": "US"}, "fingerprint_country": "US"})},
+        include_session=False,
+    )
+
+    assert row["registration_country"] == ""

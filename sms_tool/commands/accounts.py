@@ -444,6 +444,14 @@ def _print_promotion_summary(result):
     _raw_results: object = result.get("results")
     results: list = _raw_results if isinstance(_raw_results, list) else []
     rows = [item for item in results if isinstance(item, dict)]
+    if not rows and not result.get("ok"):
+        from ..kernel.sanitizer import sanitize
+
+        reason = str(sanitize(result.get("error") or result.get("error_code") or "请查看运行日志"))
+        requested = int(result.get("requested") or result.get("total") or 0)
+        safe_print(f"[!] 优惠检测未完成：请求 {requested} 个账号，已检测 0；{reason}")
+        logger.warning("promotion check not completed: requested=%s reason=%s", requested, reason)
+        return
     ok = sum(1 for item in rows if item.get("ok"))
     team_eligible = int(result.get("team_trial_eligible") or 0)
     if not team_eligible:
@@ -453,7 +461,7 @@ def _print_promotion_summary(result):
             if bool(item.get("team_trial_eligible"))
             or (isinstance(item.get("probe"), dict) and bool(item["probe"].get("team_trial_eligible")))
         )
-    team_suffix = f"，Team 5席试用 {team_eligible}" if team_eligible else ""
+    team_suffix = f"，Team 5席试用 {team_eligible}"
     safe_print(f"[*] 优惠检测完成：共 {len(rows)} 个账号，检测成功 {ok}，失败 {len(rows) - ok}{team_suffix}")
     logger.info("promotion check finished: ok=%s/%s team_trial_eligible=%s", ok, len(rows), team_eligible)
     for item in rows:

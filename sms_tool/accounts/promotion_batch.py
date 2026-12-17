@@ -33,7 +33,12 @@ from .account_promotion import check_account_promotion, promotion_status_code
 from .recovery_state import is_transient_transport_error
 from ..kernel.circuit_breaker import BatchCircuitBreaker
 from ..config import CFG
-from ..kernel.promotion_states import PROMOTION_STATE_PROBE_FAILED
+from ..kernel.promotion_states import (
+    PROMOTION_STATE_PROBE_FAILED,
+    PROMOTION_STATE_TRIAL_ELIGIBLE,
+    promotion_offer_description,
+    promotion_offer_state,
+)
 
 from ..proxy.edge_probe import DEAD, probe_openai_edge
 from ..proxy.routing import operation_proxy_candidates, parse_lane_proxy_pool
@@ -52,6 +57,7 @@ PROMOTION_THROTTLE_MAX_BACKOFF = 5.0
 # a few candidates first fails the batch in seconds instead.
 PROMOTION_PREFLIGHT_SAMPLE = 3
 PROMOTION_PREFLIGHT_TIMEOUT_SECONDS = 6.0
+PROMOTION_MAX_WORKERS = 16
 
 
 def _load_promotion_accounts(
@@ -127,7 +133,7 @@ def refresh_promotion_statuses(
         requested_workers = int(workers or 1)
     except (TypeError, ValueError):
         requested_workers = 1
-    max_workers = max(1, min(requested_workers, 16, len(accounts) or 1))
+    max_workers = max(1, min(requested_workers, PROMOTION_MAX_WORKERS, len(accounts) or 1))
     results: list[dict[str, Any]] = []
     run_id = uuid.uuid4().hex
 
@@ -240,7 +246,6 @@ def refresh_promotion_statuses(
                 "team_trial_state": str(probe.get("team_trial_state") or ""),
                 "persisted": bool(persisted),
                 "probe": probe,
-                "promotion_display": label,
             }
         except Exception as exc:
             result = {
@@ -251,6 +256,10 @@ def refresh_promotion_statuses(
                 "persisted": False,
                 "probe": {"ok": False, "error": str(exc)[:200]},
             }
+        team_state = promotion_offer_state(result["probe"], team=True, fallback=result["promotion_state"])
+        result["promotion_display"] = result["promotion_status"]
+        if team_state != PROMOTION_STATE_TRIAL_ELIGIBLE:
+            result["promotion_display"] += " · Team：" + promotion_offer_description(team_state, team=True)
         if result.get("ok") and result.get("persisted"):
             breaker.record_success()
         else:
@@ -260,7 +269,7 @@ def refresh_promotion_statuses(
             "completed" if result.get("ok") and result.get("persisted") else "failed",
             account_ref=email,
             total=len(accounts),
-            detail=str(result.get("promotion_status") or "检测完成"),
+            detail=str(result.get("promotion_display") or "检测完成"),
         )
         return result
 

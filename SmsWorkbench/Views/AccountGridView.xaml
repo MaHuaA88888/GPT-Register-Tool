@@ -11,6 +11,27 @@
     <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="Transparent"/>
     <local:NarrowWidthConverter x:Key="NarrowWidth"/>
     <local:RtDisplayConverter x:Key="RtDisplayConverter"/>
+    <Style x:Key="PromotionBadges" TargetType="ItemsControl">
+      <Setter Property="ItemsSource" Value="{Binding PromotionBadges}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="ToolTip" Value="{Binding PromotionStatus}"/>
+      <Setter Property="ItemsPanel">
+        <Setter.Value>
+          <ItemsPanelTemplate>
+            <StackPanel Orientation="Horizontal"/>
+          </ItemsPanelTemplate>
+        </Setter.Value>
+      </Setter>
+      <Setter Property="ItemTemplate">
+        <Setter.Value>
+          <DataTemplate>
+            <Border Style="{StaticResource StatusBadge}" Tag="{Binding Severity}" ToolTip="{Binding Detail}" Margin="0,0,4,0">
+              <TextBlock Style="{StaticResource StatusBadgeText}" Text="{Binding Label}"/>
+            </Border>
+          </DataTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="AccountContextMenuStyle" TargetType="ContextMenu">
       <Setter Property="Background" Value="{DynamicResource Surface.Card}"/>
       <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
@@ -272,9 +293,7 @@
           <DataGridTemplateColumn Header="{loc:Tr Key='优惠状态'}" Width="150" IsReadOnly="True" SortMemberPath="PromotionStatus" CanUserSort="True">
             <DataGridTemplateColumn.CellTemplate>
               <DataTemplate>
-                <Border Style="{StaticResource StatusBadge}" Tag="{Binding PromotionSeverity}" ToolTip="{Binding PromotionStatus}">
-                  <TextBlock Style="{StaticResource StatusBadgeText}" Text="{Binding PromotionStatus}" TextTrimming="CharacterEllipsis"/>
-                </Border>
+                <ItemsControl Style="{StaticResource PromotionBadges}"/>
               </DataTemplate>
             </DataGridTemplateColumn.CellTemplate>
           </DataGridTemplateColumn>
@@ -386,7 +405,7 @@
                   <TextBlock Style="{StaticResource Text.Caption}" Margin="10,0,0,0" Text="{Binding AccessTokenStatus, StringFormat='AT {0}'}"/>
                   <TextBlock Style="{StaticResource Text.Caption}" Margin="8,0,0,0" Text="{Binding RefreshTokenStatus, StringFormat='RT {0}'}"/>
                   <TextBlock Style="{StaticResource Text.Caption}" Margin="8,0,0,0" Text="{Binding TwoFactorStatus, StringFormat='2FA {0}'}"/>
-                  <TextBlock Style="{StaticResource Text.Caption}" Margin="8,0,0,0" Text="{Binding PromotionStatus, StringFormat='优惠 {0}'}"/>
+                  <ItemsControl Style="{StaticResource PromotionBadges}" Margin="8,0,0,0"/>
                 </StackPanel>
               </Grid>
             </Border>

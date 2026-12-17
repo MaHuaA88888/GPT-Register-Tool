@@ -34,6 +34,7 @@ class RegistrationIdentity:
     full_name: str = ""
     birthdate: str = ""
     registration_mode: str = ""
+    registration_country: str = ""
     device_id: str = ""
     session_logging_id: str = ""
     flow_invocation_id: str = ""
@@ -167,6 +168,7 @@ class RegistrationRuntimeState:
         full_name: str
         birthdate: str
         registration_mode: str
+        registration_country: str
         device_id: str
         session_logging_id: str
         flow_invocation_id: str

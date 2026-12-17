@@ -83,8 +83,8 @@ namespace SmsWorkbench.Dialogs
             }
 
             bool directProbe = results.Any(r => BackendJson.TryGetMap(r, "probe", out _));
-            bool isPromotion = BackendResultInterpreter.IsPromotionRows(results);
-            bool isQualification = !isPromotion && BackendResultInterpreter.IsPaymentQualificationRows(results);
+            bool isPromotion = resultKind == BackendAccountResultKind.Promotion;
+            bool isQualification = resultKind == BackendAccountResultKind.PaymentQualification;
             var rtRows = directProbe ? new List<Dictionary<string, object>>() : results.Where(r => BackendJson.GetBool(r, "has_rt")).ToList();
             var noRtRows = directProbe ? results : results.Where(r => !BackendJson.GetBool(r, "has_rt")).ToList();
 
@@ -101,8 +101,15 @@ namespace SmsWorkbench.Dialogs
                     + "    手机验证：" + BackendJson.GetString(summary, "secondary_phone_verification_required")
                     + "    失败：" + BackendJson.GetString(summary, "failed");
 
-            string noRtSectionTitle = isPromotion ? title + "结果" : (directProbe ? "AT 测活结果" : "未接码号结果");
-            var dialog = new AccountScanResultDialog(owner, title, summaryLine, noRtRows, noRtSectionTitle, rtRows);
+            string emptyMessage = "";
+            bool incomplete = false;
+            if (results.Count == 0)
+            {
+                (summaryLine, emptyMessage, incomplete) = BackendResultInterpreter.EmptyAccountResultPresentation(summary);
+            }
+            string noRtSectionTitle = isPromotion || isQualification ? title + "结果" : (directProbe ? "AT 测活结果" : "未接码号结果");
+            var dialog = new AccountScanResultDialog(owner, title, summaryLine, noRtRows, noRtSectionTitle, rtRows,
+                emptyMessage, incomplete);
             dialog.ShowDialog();
             return true;
         }

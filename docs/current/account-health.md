@@ -107,6 +107,31 @@ explicitly requests a Team trial checkout URL, the separate `team_trial` method
 team_trial`) creates a hosted `chatgptteamplan` checkout link directly in-process.
 Normal liveness scans do not enter the payment path.
 
+The desktop's manual **查优惠** action opens a concurrency dialog for the
+selected accounts before starting. It defaults to 8 workers, accepts 1–16,
+and cancels without starting a backend task when dismissed. This choice is
+independent of registration count and registration worker settings. The command
+and progress-window title use the effective count, capped by the number of
+selected accounts and the backend's `PROMOTION_MAX_WORKERS`; the shared ceiling
+is checked against `PromotionCheckOptions.MaximumWorkers`. Multiple workers can
+use the same proxy. The `10 / 215` progress text remains the number of accounts
+processed, and `代理 1/2` remains the current proxy attempt.
+
+Automatic post-registration checks use this same Plus + Team batch probe.
+Both the immediate per-account result and the final registration summary report
+`team_trial_eligible`. This counter counts confirmed eligible accounts; zero
+does not establish that the Team request succeeded. The batch dialog and
+registration log include Team's own verdict (eligible, no offer, failed,
+AT-invalid, or unknown), using the same offer-state authority as the compact
+grid badges in `kernel.promotion_states`.
+
+If preflight aborts before account queries, `total` stays zero and `requested`
+retains the intended count. The result dialog shows the request count, zero
+checked accounts, and the batch error with an **incomplete** heading. It must
+not label such an empty batch as completed or display liveness counters for a
+promotion operation. An actually empty selection instead explains that no
+matching saved accounts were found; it is not evidence of proxy failure.
+
 Ruled out by experiment, each measured on a fresh account: the promo campaign id
 (explicitly emptied, payload verified clean), the `impersonate` target
 (chrome124/chrome136), the ChatGPT client identity headers (`oai-device-id`,
@@ -200,7 +225,7 @@ code removed on 09-18. Do not reintroduce a reader for it.
 
 ## Promotion status contract
 
-The 优惠状态 badge has three representations:
+The 优惠状态 column keeps the summary and independent offer badges:
 
 - `promotion_status` — the Chinese display label ("可试用Plus·-100%·×1month").
   Display copy only.
@@ -209,10 +234,24 @@ The 优惠状态 badge has three representations:
   `sms_tool/kernel/promotion_states.py` and pinned cross-language by
   `tests/fixtures/promotion_status_cases.json`. Filtering, sorting and
   branching must key off the state, never the label.
-- `promotion_display` — the string the desktop renders. It is produced on the
+- `promotion_display` — the full summary used by result dialogs and tooltips. It is produced on the
   Python side (`desktop_read`, `promotion_batch`) and WPF reads it, falling
   back to the bare `promotion_status` when it is absent; no presentation layer
   re-derives it.
+- `promotion_badges` — two compact `{label, state, detail}` objects from
+  `desktop/read.py`, one for the personal plan/Plus offer and one for Team.
+  The grid and narrow card view render both using the existing status colours:
+  green for eligible, neutral for no offer, red for a failed query, and blue
+  for an undetermined result or an active subscription. The cell shows short
+  labels such as `Free` / `Plus` and `Team`; the tooltip explains each result.
+  `无优惠` stays in the detail text rather than consuming column width.
+
+The latest saved probe owns both offer verdicts. A missing Team verdict in an
+older record remains unknown until the next promotion check; a transport error,
+campaign mismatch or missing personal account must not render as "no offer".
+Both the initial promotion query and its throttle retry request the Plus and
+Team coupon probes. Redeemed coupons cannot be eligible, even if a response
+also carries `state=eligible`. Display reads never send coupon requests.
 
 `promotion_marker_is_stale` in the same module is the single owner of the
 "401 promotion marker cleared by a later verified AT-200" rule;

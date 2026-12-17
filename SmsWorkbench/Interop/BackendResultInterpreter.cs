@@ -94,6 +94,27 @@ public static class BackendResultInterpreter
     }
 
     /// <summary>
+    /// A batch can stop before producing any account rows (for example, a dead
+    /// proxy pool). Preserve the batch error and requested count in that case;
+    /// an empty row list is not a completed check or an eligibility verdict.
+    /// </summary>
+    public static (string SummaryLine, string Message, bool Incomplete) EmptyAccountResultPresentation(
+        Dictionary<string, object> summary)
+    {
+        long requested = Math.Max(0, BackendJson.GetLong(summary,
+            summary.ContainsKey("requested") ? "requested" : "total"));
+        string error = BackendJson.GetString(summary, "error").Trim();
+        string errorCode = BackendJson.GetString(summary, "error_code").Trim();
+        bool incomplete = requested > 0 || error.Length > 0 || errorCode.Length > 0
+            || (summary.ContainsKey("ok") && !BackendJson.GetBool(summary, "ok"));
+        string message = error.Length > 0 ? error
+            : incomplete ? Loc.T("检测未完成，请查看运行日志。")
+            : Loc.T("没有符合条件的账号可供检测，请确认已选择已保存的账号。");
+        if (errorCode.Length > 0) message += " (" + errorCode + ")";
+        return (Loc.F("请求账号：{0}    已检测：0", requested), message, incomplete);
+    }
+
+    /// <summary>
     /// Reads "results"/"total" from an already-parsed JSON object, which is how
     /// the IPC v2 payload arrives. Returns null when both keys are absent.
     /// </summary>

@@ -31,6 +31,7 @@ namespace SmsWorkbench.Models
         // Machine promotion state from the desktop read payload
         // (sms_tool/payment/promotion_states.py); the label above is display copy.
         public string PromotionState { get; set; } = "";
+        public IReadOnlyList<PromotionBadge> PromotionBadges { get; set; } = Array.Empty<PromotionBadge>();
         // 支付资格 (sms_tool/payment/qualification_states.py): the label is display
         // copy, the state is what filters/sorts key off.
         public string PaymentQualification { get; set; } = "";
@@ -64,5 +65,13 @@ namespace SmsWorkbench.Models
         public string RefreshTokenSeverity => AccountMachineState.RefreshTokenSeverity(this);
         public string TwoFactorSeverity => AccountMachineState.TwoFactorSeverity(this);
         public string PromotionSeverity => AccountMachineState.PromotionSeverity(this);
+    }
+
+    public sealed class PromotionBadge
+    {
+        public string Label { get; init; } = "";
+        public string State { get; init; } = "";
+        public string Detail { get; init; } = "";
+        public string Severity => AccountMachineState.PromotionSeverity(State, Label);
     }
 }

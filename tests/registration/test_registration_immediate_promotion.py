@@ -15,13 +15,14 @@ from sms_tool.commands.registration import (
 from tests.registration.test_registration_hot_persistence import _args, _context, _result, _runtime_cfg
 
 
-def _report(email, ok=True, trial=False):
+def _report(email, ok=True, trial=False, team_trial=False):
     return {
         "ok": ok,
         "total": 1,
         "success": 1 if ok else 0,
         "failed": 0 if ok else 1,
         "trial_eligible": 1 if trial else 0,
+        "team_trial_eligible": 1 if team_trial else 0,
         "results": [{"email": email, "ok": ok}],
     }
 
@@ -35,7 +36,7 @@ def _ctx(tmp_path, events, *, deferred=()):
 
     def check(emails, **kwargs):
         events.append(("probe", tuple(emails), kwargs))
-        return _report(emails[0], trial=emails[0].startswith("t"))
+        return _report(emails[0], trial=emails[0].startswith("t"), team_trial=emails[0].startswith("t"))
 
     return replace(_context(cfg, upsert), check_registered_promotions=check)
 
@@ -74,7 +75,7 @@ def test_probe_is_off_without_the_flag(tmp_path):
     assert [kind for kind, *_ in events] == ["save"]
 
 
-def test_batch_end_does_not_reprobe_accounts_already_checked(tmp_path):
+def test_batch_end_does_not_reprobe_accounts_already_checked(tmp_path, capsys):
     events = []
     ctx = _ctx(tmp_path, events)
     args = _armed()
@@ -98,7 +99,12 @@ def test_batch_end_does_not_reprobe_accounts_already_checked(tmp_path):
     assert report["promotion"]["total"] == 2
     assert report["promotion"]["success"] == 2
     assert report["promotion"]["trial_eligible"] == 1
+    assert report["promotion"]["team_trial_eligible"] == 1
     assert report["health"]["promotion_completed"] is True
+    assert (
+        "Promotion check (immediate, per account): success=2/2 trial_eligible=1 team_trial_eligible=1"
+        in capsys.readouterr().out
+    )
 
 
 def test_batch_end_probes_only_accounts_without_an_immediate_result(tmp_path):

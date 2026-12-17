@@ -179,8 +179,11 @@ namespace SmsWorkbench.Models
 
         /// <summary>Severity for the 优惠状态 badge (machine: <c>promotion_state</c>).</summary>
         public static string PromotionSeverity(PoolRow row)
+            => PromotionSeverity(row.PromotionState, row.PromotionStatus);
+
+        public static string PromotionSeverity(string state, string label)
         {
-            switch ((row.PromotionState ?? "").Trim().ToLowerInvariant())
+            switch ((state ?? "").Trim().ToLowerInvariant())
             {
                 case PromotionTrialEligible:
                     return Success;
@@ -194,9 +197,9 @@ namespace SmsWorkbench.Models
                 case PromotionUnknown:
                     return Info;
                 case "":
-                    return StatusSeverityConverter.SeverityFor(row.PromotionStatus);
+                    return StatusSeverityConverter.SeverityFor(label);
                 default:
-                    return StatusSeverityConverter.SeverityFor(row.PromotionStatus);
+                    return StatusSeverityConverter.SeverityFor(label);
             }
         }
 

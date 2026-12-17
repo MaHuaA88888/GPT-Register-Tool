@@ -196,9 +196,12 @@ namespace SmsWorkbench.Views
                 return;
             }
 
+            PromotionCheckOptions? options = registerDialogs.ShowPromotionOptions(this, rows.Count);
+            if (options == null) return;
+
             var plan = BackendCommandPlanner.CreatePromotionCheck(
                 rows.Select(r => r.Identifier.Trim()).ToList(),
-                Register.DefaultWorkerCount(),
+                options.Workers,
                 GetLivenessProxyPool());
             RunAccountBatchBackend(plan, "account_promotion", rows.Count);
         }

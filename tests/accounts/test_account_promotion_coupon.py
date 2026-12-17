@@ -331,6 +331,12 @@ def test_team_coupon_probe_detects_5_seat_trial_with_personal_account_id(monkeyp
     assert team_calls[0][1]["Chatgpt-Account-Id"] == "11111111-1111-1111-1111-111111111111"
 
 
+def test_redeemed_coupon_cannot_be_reported_as_eligible():
+    parsed = account_promotion.parse_coupon_check({"state": "eligible", "redemption": {"redeemed": True}})
+    assert parsed["coupon_redeemed"] is True
+    assert parsed["coupon_trial_eligible"] is False
+
+
 def test_team_coupon_probe_combines_with_plus_trial_and_subscribed_plan(monkeypatch):
     def fake_get(url, **_kwargs):
         if "coupon=team-1-month-free" in url:

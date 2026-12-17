@@ -31,11 +31,14 @@ from collections.abc import Mapping
 from typing import Any
 from unittest.mock import Mock, patch
 
+import pytest
+
 from sms_tool.registration import finalize as registration_finalize
-from sms_tool.registration.checkpoint import SESSION_PENDING_STATE
+from sms_tool.registration.checkpoint import SESSION_PENDING_STATE, apply_resume_payload, build_checkpoint_payload
 from sms_tool.registration.handlers import RegistrationEmailWorkflow
 from sms_tool.registration.outcome import _retain_registration_checkpoint
 from sms_tool.registration.state import RegistrationState, RegistrationStateMachine
+from sms_tool.transport.auth_state import auth_dump_summary
 
 _PROXY = "http://user-region-US-sid-OLD1234-t-5:secret@proxy.example:443"
 
@@ -223,3 +226,75 @@ def test_a_transport_probe_verdict_retains_the_checkpoint_and_an_invalid_token_c
     invalid.finalize()
     assert invalid_persistence.save_calls == []
     assert invalid_persistence.clear_calls == ["finalize@example.test"], "a judged token drops the checkpoint"
+
+
+@pytest.mark.parametrize("evidence_field", ["reg_data", "signup_dump", "otp_data", "otp_send_dump", "create_data"])
+def test_registration_country_uses_auth_hint_for_proxy_without_country(evidence_field):
+    workflow, _ = _workflow(success=True, access_token="at-live", create_ok=True)
+    workflow.runtime.proxy = "http://opaque.by-us-edge.example.test:7161"
+    evidence = {"oai-client-auth-session": {"country_code_hint": "JP"}}
+    if evidence_field.endswith("dump"):
+        evidence = auth_dump_summary({"client_auth_session": {"country_code_hint": "JP"}})
+    setattr(workflow.runtime, evidence_field, evidence)
+
+    assert workflow.finalize()["registration_country"] == "JP"
+
+
+def test_registration_country_prefers_server_hint_over_proxy_template():
+    workflow, _ = _workflow(success=True, access_token="at-live", create_ok=True)
+    workflow.runtime.reg_data = {"oai-client-auth-session": {"country_code_hint": "JP"}}
+
+    assert workflow.finalize()["registration_country"] == "JP"
+
+
+def test_registration_country_retains_proxy_hint_when_server_hint_is_unknown():
+    workflow, _ = _workflow(success=True, access_token="at-live", create_ok=True)
+    workflow.runtime.reg_data = {"oai-client-auth-session": {"country_code_hint": "[REDACTED](len=2)"}}
+
+    assert workflow.finalize()["registration_country"] == "US"
+
+
+def test_unknown_registration_country_does_not_use_hostname_fingerprint_or_preflight():
+    workflow, _ = _workflow(success=True, access_token="at-live", create_ok=True)
+    workflow.runtime.proxy = "http://opaque.by-us-edge.example.test:7161"
+    workflow.fingerprint_country = "US"
+    workflow.proxy_metadata = {"actual_country": "US"}
+    workflow.runtime.auth_body = {"client_auth_session": {"country_code_hint": "US"}}
+    workflow.runtime.at_probe = {"country_code_hint": "US"}
+
+    assert workflow.finalize()["registration_country"] == ""
+
+
+def test_registration_country_survives_checkpoint_resume_through_a_different_exit():
+    workflow, _ = _workflow(success=False, access_token="at-live", create_ok=True)
+    workflow.runtime.reg_data = {"oai-client-auth-session": {"country_code_hint": "JP"}}
+    checkpoint = build_checkpoint_payload(workflow.runtime, lambda: {})
+    resumed, _ = _workflow(success=True, access_token="", create_ok=True)
+    apply_resume_payload(resumed.runtime, checkpoint)
+
+    assert resumed.finalize()["registration_country"] == "JP"
+
+
+def test_registration_country_reaches_session_database_and_desktop(tmp_path):
+    import json
+
+    from sms_tool.desktop.read import read_accounts
+    from sms_tool.session.builder import build_session_file
+    from sms_tool.storage import get_account_record, upsert_account
+
+    workflow, _ = _workflow(success=True, access_token="at-live", create_ok=True)
+    workflow.runtime.proxy = "http://opaque.by-us-edge.example.test:7161"
+    workflow.runtime.reg_data = {"oai-client-auth-session": {"country_code_hint": "JP"}}
+    saved_session = build_session_file(workflow.finalize())
+    config = {"chatgpt": {}, "storage": {"sqlite_path": str(tmp_path / "accounts.sqlite3")}}
+    assert upsert_account(saved_session, runtime_config=config)
+
+    assert saved_session["registration_country"] == "JP"
+    record = get_account_record(workflow.runtime.username, runtime_config=config)
+    assert record["registration_country"] == "JP"
+    assert json.loads(record["raw_json"])["registration_country"] == "JP"
+    assert read_accounts(config, include_session=False)[0]["registration_country"] == "JP"
+
+    # A later token refresh must retain the original registration country.
+    assert upsert_account({"email": workflow.runtime.username, "access_token": "at-refreshed"}, runtime_config=config)
+    assert read_accounts(config, include_session=False)[0]["registration_country"] == "JP"

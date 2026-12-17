@@ -24,7 +24,15 @@ from ..mailbox.parsers import parse_mailbox_pool_line
 from ..kernel.account_terminal import mailbox_registration_status, read_retry_guard_dead_end_emails
 from ..kernel.native_loader import load_native_module
 from ..kernel.paths import PROJECT_ROOT, mailbox_pool_files
-from ..kernel.promotion_states import promotion_marker_is_stale
+from ..kernel.promotion_states import (
+    PROMOTION_STATE_AUTH_INVALID,
+    PROMOTION_STATE_FREE,
+    PROMOTION_STATE_SUBSCRIBED,
+    PROMOTION_STATE_TRIAL_ELIGIBLE,
+    promotion_marker_is_stale,
+    promotion_offer_description,
+    promotion_offer_state,
+)
 from ..kernel.sanitizer import sanitize
 from ..storage import (
     _account_type,
@@ -240,6 +248,7 @@ def _record_payload(
                 result["promotion_state"] = promotion_state
             if promotion_status:
                 result["promotion_display"] = promotion_status
+            result["promotion_badges"] = _promotion_badges(session, promotion_status, promotion_state)
             _raw_promo_obj: object = session.get("promotion")
             _promo_last = _raw_promo_obj.get("last_result") if isinstance(_raw_promo_obj, dict) else None
             if isinstance(_promo_last, dict) and (
@@ -270,6 +279,7 @@ def _record_payload(
     elif include_session:
         result["session"] = {}
     result.setdefault("identity", _identity_payload(record, None))
+    result["registration_country"] = result["identity"]["registration_country"]
     return result
 
 
@@ -312,6 +322,7 @@ def _identity_payload(record: Mapping[str, Any], session: Any) -> dict[str, Any]
         identity = {}
     affinity = identity.get("proxy_affinity")
     affinity = affinity if isinstance(affinity, Mapping) else {}
+    saved_country = session.get("registration_country") if isinstance(session, Mapping) else ""
     return {
         "fingerprint_profile": str(identity.get("fingerprint_key") or ""),
         "device_id": str(identity.get("device_id") or ""),
@@ -319,7 +330,9 @@ def _identity_payload(record: Mapping[str, Any], session: Any) -> dict[str, Any]
         # The column wins over the affinity country: an account can be re-probed
         # through another exit, and the column records where registration itself
         # happened.
-        "registration_country": str(record.get("registration_country") or affinity.get("country") or ""),
+        "registration_country": str(
+            record.get("registration_country") or saved_country or affinity.get("country") or ""
+        ),
         "proxy_scheme": str(affinity.get("scheme") or ""),
         "proxy_host": str(affinity.get("host") or ""),
         "proxy_port": _as_int(affinity.get("port"), 0),
@@ -339,6 +352,36 @@ def _promotion_presentation(session: dict[str, Any]) -> tuple[str, str]:
     state = str(session.get("promotion_state") or promotion.get("state") or "").strip()
     status = status.split("｜可支付:", 1)[0].strip()
     return status, state
+
+
+def _promotion_badges(session: Mapping[str, Any], status: str, state: str) -> list[dict[str, str]]:
+    """Compact independent personal/Team badges; full summary remains available.
+
+    The latest result owns both verdicts. Missing fields in a new failed/skipped
+    probe must not revive positive flags left over from an earlier query.
+    """
+    if not status and not state:
+        return []
+    promotion = session.get("promotion")
+    promotion = promotion if isinstance(promotion, Mapping) else {}
+    last = promotion.get("last_result")
+    evidence = last if isinstance(last, Mapping) and last else {**session, **promotion}
+    personal_state = promotion_offer_state(evidence, team=False, fallback=state)
+    team_state = promotion_offer_state(evidence, team=True, fallback=state)
+    plan = str(evidence.get("current_plan_type") or session.get("plan_type") or "").lower()
+    personal_label = "Free" if personal_state == PROMOTION_STATE_FREE or plan == "free" else "Plus"
+    if personal_state == PROMOTION_STATE_TRIAL_ELIGIBLE:
+        personal_label = "Plus"
+    elif personal_state == PROMOTION_STATE_SUBSCRIBED:
+        personal_label = next((name for name in ("Plus", "Pro", "Team", "Business") if name.lower() in plan), "已订阅")
+    personal_detail = promotion_offer_description(personal_state, team=False)
+    if personal_state in {PROMOTION_STATE_TRIAL_ELIGIBLE, PROMOTION_STATE_SUBSCRIBED} and status:
+        personal_detail = status
+    team_detail = promotion_offer_description(team_state, team=True)
+    return [
+        {"label": personal_label, "state": personal_state, "detail": personal_detail},
+        {"label": "Team", "state": team_state, "detail": team_detail},
+    ]
 
 
 def _payment_qualification_presentation(session: dict[str, Any]) -> tuple[str, str]:

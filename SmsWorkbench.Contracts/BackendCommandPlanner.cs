@@ -419,10 +419,11 @@ namespace SmsWorkbench
             string? tempDirectory = null)
         {
             List<string> targets = RequireEmails(emails);
+            int effectiveWorkers = new PromotionCheckOptions(workers).EffectiveWorkers(targets.Count);
             var args = new List<string>
             {
                 "--check-promotion",
-                "--quota-workers", Count(workers),
+                "--quota-workers", Count(effectiveWorkers),
                 "--refresh-timeout", "20",
                 "--desktop-ipc",
             };
@@ -439,7 +440,7 @@ namespace SmsWorkbench
             }
             AppendProxyPool(args, proxyPool);
             return new BackendCommandPlan(
-                "账号优惠检测(" + Count(targets.Count) + ")",
+                "账号优惠检测(" + Count(targets.Count) + "，" + Count(effectiveWorkers) + "线程)",
                 args,
                 TemporaryFiles: tempFiles,
                 ResultKind: BackendAccountResultKind.Promotion);

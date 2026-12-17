@@ -279,12 +279,43 @@ namespace SmsWorkbench.Services
             return amount;
         }
 
+        public static IReadOnlyList<PromotionBadge> ReadPromotionBadges(Dictionary<string, object> data, PoolRow row)
+        {
+            var badges = new List<PromotionBadge>();
+            if (data.TryGetValue("promotion_badges", out object? raw) && raw is IEnumerable<object> items)
+            {
+                foreach (Dictionary<string, object> item in items.OfType<Dictionary<string, object>>().Take(2))
+                {
+                    string label = BackendJson.GetString(item, "label");
+                    if (string.IsNullOrWhiteSpace(label)) continue;
+                    badges.Add(new PromotionBadge
+                    {
+                        Label = LocalizedPromotionLabel(label),
+                        State = BackendJson.GetString(item, "state"),
+                        Detail = LocalizedPromotionLabel(BackendJson.GetString(item, "detail"))
+                    });
+                }
+            }
+            if (badges.Count == 0 && row.PromotionStatus.Length > 0)
+            {
+                badges.Add(new PromotionBadge
+                {
+                    Label = row.PromotionStatus,
+                    State = row.PromotionState,
+                    Detail = row.PromotionStatus
+                });
+            }
+            return badges;
+        }
+
         /// <summary>Display-only translation of the backend promotion label (data stays Chinese).</summary>
         private static string LocalizedPromotionLabel(string value)
         {
             if (!Loc.Instance.IsEnglish) return value;
             return value
                 .Replace("检测失败", Loc.T("检测失败"))
+                .Replace("AT失效", Loc.T("AT失效"))
+                .Replace("未确定", Loc.T("未确定"))
                 .Replace("可试用Plus", Loc.T("可试用Plus"))
                 .Replace("可试用Team(5席)", Loc.T("可试用Team(5席)"))
                 .Replace("已订阅", Loc.T("已订阅"))

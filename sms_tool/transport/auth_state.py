@@ -6,6 +6,7 @@ sensitive or how the nested auth-state payload is shaped.
 """
 
 import json
+from collections.abc import Mapping
 
 from .auth_headers import auth_impersonate
 from .http_client import request_with_retry
@@ -59,6 +60,34 @@ def _redact_auth_dump_value(value):
     return f"<{type(value).__name__}>"
 
 
+def _country_code_hint(value):
+    """Accept only a two-letter ASCII country hint, never arbitrary server text."""
+    if not isinstance(value, str):
+        return ""
+    code = value.strip()
+    return code.upper() if len(code) == 2 and code.isascii() and code.isalpha() else ""
+
+
+def auth_country_hint(*payloads):
+    """Read a registration response or redacted dump without guessing geography.
+
+    Callers supply only the original signup/OTP/create-account evidence. A later
+    login response or an access-token probe describes a different connection.
+    """
+    for payload in payloads:
+        if not isinstance(payload, Mapping):
+            continue
+        signals = payload.get("signals")
+        for key in ("oai-client-auth-session", "client_auth_session", "clientAuthSession"):
+            session = payload.get(key)
+            country = _country_code_hint(session.get("country_code_hint")) if isinstance(session, Mapping) else ""
+            if not country and isinstance(signals, Mapping):
+                country = _country_code_hint(signals.get(f"{key}.country_code_hint"))
+            if country:
+                return country
+    return ""
+
+
 def _find_auth_dump_keys(data, wanted):
     found = {}
     wanted_lc = {str(key).lower() for key in wanted}
@@ -72,7 +101,8 @@ def _find_auth_dump_keys(data, wanted):
                 key_lc = key_s.lower()
                 next_path = f"{path}.{key_s}" if path else key_s
                 if key_lc in wanted_lc or any(part in key_lc for part in ("verifier", "session", "challenge")):
-                    found.setdefault(next_path, _redact_auth_dump_value(value))
+                    country = _country_code_hint(value) if key_lc == "country_code_hint" else ""
+                    found.setdefault(next_path, country or _redact_auth_dump_value(value))
                 if isinstance(value, (dict, list)):
                     walk(value, next_path, depth + 1)
         elif isinstance(node, list):
@@ -287,14 +317,14 @@ def _keys_of(summary) -> list[str] | None:
 
 
 def otp_dispatch_verdict(summary) -> str:
-    """判定服务端是否**完成**了验证码派发，供 ``wait_email_otp`` 分辨超时根因。
+    """读取服务端报告的验证码派发状态，供 ``wait_email_otp`` 分辨超时。
 
     返回 ``"stuck"`` / ``"dispatched"`` / ``"unknown"``：
 
-    * ``"stuck"`` —— dump 可读且事务键里仍有挂起键：服务端没完成派发。
-      这是**派发侧**证据（出口只是可能的原因之一，单账号不足以判定）。
-    * ``"dispatched"`` —— dump 可读且没有挂起键：派发已走完，码没到是**邮箱侧**
-      的事（与出口无关）。
+    * ``"stuck"`` —— dump 可读且挂起键为 true 或值不可读。这个标记不是
+      实际投递结果：已接受的密码注册曾在 pending=true 时正常收到验证码。
+    * ``"dispatched"`` —— dump 可读且挂起键为 false 或不存在：服务端报告
+      派发完成，但这也不证明邮件已经送达或邮箱读取成功。
     * ``"unknown"`` —— dump 不可用（非 200 / 传输失败 / 形状不可读 / 键列表为空）：
       **没有证据**。调用方必须回落到旧行为，不要凭猜测下结论 —— 空键列表尤其
       不能当 ``dispatched``：那说明 body 里压根没有 ``client_auth_session``。

@@ -2,12 +2,34 @@ import unittest
 
 from sms_tool.transport.auth_state import (
     TRANSACTION_ENUM_VALUES,
+    auth_country_hint,
     auth_dump_summary,
     compact_auth_dump_text,
 )
 
 
 class AuthStateTests(unittest.TestCase):
+    def test_country_hint_survives_summary_without_exposing_other_short_values(self):
+        payload = {"client_auth_session": {"country_code_hint": " jp ", "session_id": "JP"}}
+        summary = auth_dump_summary(payload)
+
+        self.assertEqual(auth_country_hint(payload), "JP")
+        self.assertEqual(auth_country_hint(summary), "JP")
+        self.assertEqual(summary["signals"]["client_auth_session.session_id"], "[REDACTED](len=2)")
+
+    def test_country_hint_accepts_register_response_and_rejects_malformed_hints(self):
+        for wrapper in ("oai-client-auth-session", "client_auth_session", "clientAuthSession"):
+            self.assertEqual(auth_country_hint({wrapper: {"country_code_hint": "JP"}}), "JP")
+            for invalid in (None, 12, {}, ["JP"], "", "JPN", "日本", "ß", "[REDACTED](len=2)", "secret-value"):
+                payload = {wrapper: {"country_code_hint": invalid}}
+                self.assertEqual(auth_country_hint(payload), "")
+                self.assertEqual(auth_country_hint(auth_dump_summary(payload)), "")
+        self.assertNotIn("secret-value", str(auth_dump_summary(payload)))
+
+    def test_country_hint_does_not_search_unrelated_payloads(self):
+        self.assertEqual(auth_country_hint({"access_token_probe": {"country_code_hint": "US"}}), "")
+        self.assertEqual(auth_country_hint(None, [], "JP"), "")
+
     def test_auth_dump_summary_redacts_sensitive_state_values(self):
         summary = auth_dump_summary(
             {

@@ -254,7 +254,7 @@ def parse_coupon_check(body: Any) -> dict[str, Any]:
         "coupon": str(payload.get("coupon") or "").strip(),
         "coupon_state": state,
         "coupon_redeemed": bool(redemption.get("redeemed")),
-        "coupon_trial_eligible": state == "eligible",
+        "coupon_trial_eligible": state == "eligible" and not bool(redemption.get("redeemed")),
         "coupon_ineligibility_reason": str(payload.get("ineligibility_reason") or "").strip(),
         "coupon_redeemed_at": str(
             redemption.get("user_redeemed_at")

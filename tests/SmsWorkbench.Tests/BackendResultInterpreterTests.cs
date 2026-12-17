@@ -94,6 +94,60 @@ public sealed class BackendResultInterpreterTests
 
     // ── Promotion-aware row rendering ───────────────────────────────────
 
+    [Fact]
+    public void EmptyAccountResult_PreflightAbortKeepsRequestedCountAndCause()
+    {
+        string output = """
+            @@SMSWORKBENCH_V2@@{"schema":"smsworkbench.ipc.v2","version":2,"type":"result","payload":{"ok":false,"total":0,"requested":3,"success":0,"failed":0,"transport_failed":3,"trial_eligible":0,"team_trial_eligible":0,"results":[],"error":"出口池预检失败：候选代理全部无响应，已中止以免整批空转","error_code":"egress_pool_unavailable"}}
+            """;
+        var summary = BackendResultInterpreter.TryExtractScanSummary(output);
+        Assert.NotNull(summary);
+
+        var presentation = BackendResultInterpreter.EmptyAccountResultPresentation(summary);
+
+        Assert.True(presentation.Incomplete);
+        Assert.Equal("请求账号：3    已检测：0", presentation.SummaryLine);
+        Assert.Contains("出口池预检失败", presentation.Message);
+        Assert.Contains("egress_pool_unavailable", presentation.Message);
+        Assert.DoesNotContain("无优惠", presentation.Message);
+    }
+
+    [Theory]
+    [InlineData("{\"ok\":false,\"total\":0,\"results\":[]}")]
+    [InlineData("{\"ok\":true,\"total\":2,\"results\":[]}")]
+    public void EmptyAccountResult_MissingRowsNeverClaimChecksCompleted(string json)
+    {
+        var presentation = BackendResultInterpreter.EmptyAccountResultPresentation(BackendJson.TextToObject(json));
+
+        Assert.True(presentation.Incomplete);
+        Assert.Contains("已检测：0", presentation.SummaryLine);
+        Assert.Equal("检测未完成，请查看运行日志。", presentation.Message);
+    }
+
+    [Fact]
+    public void EmptyAccountResult_NoMatchingAccountsIsNotAProxyFailure()
+    {
+        var summary = BackendJson.TextToObject("""{"ok":true,"total":0,"results":[]}""");
+
+        var presentation = BackendResultInterpreter.EmptyAccountResultPresentation(summary);
+
+        Assert.False(presentation.Incomplete);
+        Assert.Equal("请求账号：0    已检测：0", presentation.SummaryLine);
+        Assert.Contains("没有符合条件的账号", presentation.Message);
+        Assert.DoesNotContain("代理", presentation.Message);
+    }
+
+    [Fact]
+    public void EmptyAccountResult_PreservesOtherBatchErrors()
+    {
+        var summary = BackendJson.TextToObject("""{"ok":false,"total":0,"results":[],"error":"数据库读取失败"}""");
+
+        var presentation = BackendResultInterpreter.EmptyAccountResultPresentation(summary);
+
+        Assert.True(presentation.Incomplete);
+        Assert.Equal("数据库读取失败", presentation.Message);
+    }
+
     private static Dictionary<string, object> Row(params (string Key, object Value)[] pairs)
     {
         var row = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);

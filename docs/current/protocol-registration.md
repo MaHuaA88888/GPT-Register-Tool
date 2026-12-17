@@ -31,6 +31,23 @@ bodies sit in their own modules behind delegates); the `auth_flow/` package owns
 functions. A change to endpoint order belongs in the handler, not in a
 step.
 
+## Registration country
+
+`registration/auth_stages.py::resolve_registration_country` owns the result and checkpoint country:
+the saved checkpoint value wins, followed by a two-letter `country_code_hint`
+from the signup/register/OTP/create-account transaction, then the proxy
+credential hint. Auth dump summaries preserve only validated two-letter country
+hints; unrelated string values remain redacted. Browser registrations use their
+existing exit-geo result when available, then the proxy credential hint.
+
+`registration_country` is retained in session JSON, the SQLite column and the
+token-free account snapshot. The desktop grid and detail panel use the same
+value: the indexed column, then the saved snapshot country, then the stored
+proxy affinity. Older rows with none of these remain blank. Reading the grid
+does not probe the network or rewrite records. A fingerprint default, a proxy
+hostname, a batch preflight sample or a later login is not original registration
+evidence; the server's country hint also does not establish billing country.
+
 ## Two lanes
 
 The **server** chooses the lane, not the client. Both lanes begin with the same
@@ -479,6 +496,14 @@ it: `false` is `dispatched`, `true` is `stuck`, and an unreadable value keeps th
 old presence reading. Samples recorded as `email_otp_send_stuck` before this
 change may include healthy dispatches whose mailbox poll was skipped.
 
+The pending flag is not proof that no email was delivered. A confirmed password
+registration (`user/register` HTTP 200) now continues the normal, time-bounded
+mailbox poll after a successful send, unless the post-send dump explicitly shows
+a conflicting `passwordless_*` verification mode. This covers the observed case
+where the mode is redacted and `pending=true` persists despite a delivered OTP.
+The received code still goes through server validation. If no code is read, the
+result is `email_otp_poll_timeout`; the pending dump is retained for diagnostics.
+
 ## Passwordless explicit send-otp (P3-1, default on since 2026-10-11)
 
 The default flipped to on after a live comparison (same exit IN, fresh
@@ -545,10 +570,12 @@ configs list every toggle explicitly. Markers: `Reference lane: pre-signin boots
 `Anonymous bootstrap: statuses=...`, `Auth providers: status=...`.
 
 On this lane a `passwordless_email_otp_send_pending` flag left in the post-send
-`client_auth_session` dump does **not** abort the run (`email_otp_send_stuck` is kept
-for the other lanes): the reference never reads it, and in the 2026-10-12 lane5 run
+`client_auth_session` dump does **not** abort the run: the reference never reads
+it, and in the 2026-10-12 lane5 run
 all three runs stopped by it had a verification mail in the mailbox. Marker:
 `Email OTP send still shows pending; reference lane polls the mailbox anyway`.
+The ordinary password path also polls after an accepted registration when no
+transaction-arm conflict is confirmed, as described under the dispatch verdict.
 
 Sentinel is on SDK `20260810913b`. That SDK no longer folds the session-observer
 output into `token()`; the runner calls `sessionObserverToken(flow)` and emits it as
